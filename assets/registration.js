@@ -1,45 +1,25 @@
 /*
  * Formulario de inscripción de Quorker ([quorker_evento_inscripcion]). Lee el evento en vivo de la
  * API pública del coworking (entradas a la venta y lugares) y manda la inscripción directo allá. Si
- * hay que pagar, lleva a Mercado Pago; si no, a la página con las entradas.
+ * hay que pagar, lleva a Mercado Pago; si no, muestra las entradas ahí mismo.
  */
 (function () {
   'use strict';
 
-  function el(tag, attrs, children) {
-    var node = document.createElement(tag);
-    Object.keys(attrs || {}).forEach(function (key) {
-      if (key === 'text') node.textContent = attrs[key];
-      else if (key === 'hidden') node.hidden = !!attrs[key];
-      else node.setAttribute(key, attrs[key]);
-    });
-    (children || []).forEach(function (child) { if (child) node.appendChild(child); });
-    return node;
-  }
+  var Q = window.Acwc;
+  var el = Q.el;
+  var field = Q.field;
 
-  function money(cents, currency) {
-    if (cents === 0) return 'Gratis';
-    try {
-      return new Intl.NumberFormat('es-AR', { style: 'currency', currency: currency || 'ARS', maximumFractionDigits: cents % 100 === 0 ? 0 : 2 }).format(cents / 100);
-    } catch (e) {
-      return '$ ' + (cents / 100).toLocaleString('es-AR');
-    }
-  }
-
-  function field(label, input) {
-    return el('label', { class: 'acwc-field' }, [el('span', { text: label }), input]);
-  }
+  function money(cents) { return cents === 0 ? 'Gratis' : Q.money(cents); }
 
   function mount(root) {
-    var api = root.getAttribute('data-api');
     var slug = root.getAttribute('data-event');
     var site = root.getAttribute('data-site') || '';
-    var base = api + '/api/v1/public/events/' + encodeURIComponent(slug);
+    var base = 'public/events/' + encodeURIComponent(slug);
 
-    fetch(base, { headers: { Accept: 'application/json' } })
-      .then(function (res) { if (!res.ok) throw new Error('No encontramos el evento.'); return res.json(); })
+    Q.request(base)
       .then(function (event) { render(root, event, base, site); })
-      .catch(function (err) { root.innerHTML = ''; root.appendChild(el('p', { class: 'acwc-muted', text: err.message })); });
+      .catch(function (err) { Q.replace(root, [el('p', { class: 'acwc-muted', text: err.status === 404 ? 'No encontramos el evento.' : err.message })]); });
   }
 
   function render(root, event, base, site) {
@@ -61,6 +41,13 @@
     var consent = el('input', { type: 'checkbox', name: 'marketing_consent' });
     var trap = el('input', { name: 'website', tabindex: '-1', autocomplete: 'off' });
     var coupon = el('input', { name: 'coupon', maxlength: '40', autocomplete: 'off' });
+
+    // Con la cuenta abierta, sus datos ya están.
+    var user = Q.user() || {};
+    first.value = user.first_name || '';
+    last.value = user.last_name || '';
+    email.value = user.email || '';
+    phone.value = user.phone || '';
 
     function option(t) {
       return t.name + ' · ' + money(t.price_cents) + (t.promo_label ? ' · ' + t.promo_label : '') + (t.members_only ? ' (socios)' : '') + (t.left !== null ? ' · quedan ' + t.left : '');
@@ -125,26 +112,17 @@
         var mail = div.querySelector('[data-role=email]');
         return { ticket_type_id: Number(div.querySelector('select').value), name: name ? name.value : null, email: mail ? mail.value : null };
       });
-      fetch(base + '/registrations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          first_name: first.value, last_name: last.value, email: email.value, phone: phone.value, website: trap.value,
-          marketing_consent: consent.checked, tickets: tickets, coupon: coupon.value.trim() || null,
-        }),
+      Q.post(base + '/registrations', {
+        first_name: first.value, last_name: last.value, email: email.value, phone: phone.value, website: trap.value,
+        marketing_consent: consent.checked, tickets: tickets, coupon: coupon.value.trim() || null, return_url: Q.here(),
       })
-        .then(function (res) {
-          return res.json().catch(function () { return {}; }).then(function (json) {
-            if (!res.ok) {
-              var first = json.errors ? Object.keys(json.errors).map(function (k) { return [].concat(json.errors[k])[0]; })[0] : null;
-              throw new Error(first || json.message || 'No se pudo completar la inscripción.');
-            }
-            return json;
-          });
-        })
         .then(function (json) {
-          if (json.checkout_url || json.registration_url) {
-            window.location.href = json.checkout_url || json.registration_url;
+          if (json.checkout_url) {
+            window.location.href = json.checkout_url;
+          } else if (json.token) {
+            var box = el('div', { class: 'acwc-form' });
+            form.replaceWith(box);
+            Q.tickets(box, json.token);
           } else {
             form.replaceWith(el('p', { class: 'acwc-notice', text: '¡Gracias! Te mandamos las entradas por email.' }));
           }
@@ -159,9 +137,13 @@
     root.appendChild(form);
   }
 
-  function boot() {
-    document.querySelectorAll('.acwc-register[data-event]').forEach(mount);
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
+  /** La inscripción en una ventana (desde Mi cuenta). */
+  Q.register = function (slug, onClose) {
+    var dialog = Q.dialog('Inscribirme', onClose);
+    var root = el('div', { class: 'acwc-register', 'data-event': slug });
+    dialog.body.appendChild(root);
+    mount(root);
+  };
+
+  Q.ready(function () { document.querySelectorAll('.acwc-register[data-event]').forEach(mount); });
 })();

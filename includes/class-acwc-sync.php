@@ -30,6 +30,11 @@ final class ACWC_Sync
             'spaces' => ACWC_Spaces::sync(),
             'events' => ACWC_Events::sync(),
         ];
+        $s = ACWC_Settings::get();
+        if ($s['api_url'] !== '' && $s['key'] !== '') {
+            $account = $s['site_booking'] ? ACWC_Settings::page_link('account_page') : '';
+            $parts['pages'] = ACWC_Api::save_account_page($account === '' ? null : $account);
+        }
         $result = [
             'ok' => ! in_array(false, array_column($parts, 'ok'), true),
             'parts' => $parts,

@@ -1,46 +1,29 @@
 /*
- * Calendario de reserva de Quorker ([quorker_reserva]): elegir espacio y horario, dejar los datos y
- * pagar con Mercado Pago. Lee los turnos en vivo de la API pública del coworking y manda la reserva
- * directo allá; Quorker retiene el horario mientras se paga. Al volver, la dirección trae
- * ?acwc_reserva=código y se muestra cómo quedó.
+ * Calendario de reserva de Quorker ([quorker_reserva] y la ventana de los botones Reservar): elegir
+ * espacio y horario, dejar los datos y pagar con Mercado Pago. Lee los turnos en vivo y manda la
+ * reserva directo a Quorker, que retiene el horario mientras se paga. Al volver, la dirección trae
+ * ?acwc_reserva=código y se muestra cómo quedó. Quien ingresó a su cuenta no repite sus datos y
+ * puede usar las horas de su membresía.
  */
 (function () {
   'use strict';
 
+  var Q = window.Acwc;
   var STORE = 'acwc-reserva';
+  var PARAMS = ['acwc_reserva', 'espacio', 'dia', 'hora', 'dur'];
+  var el = Q.el;
+  var button = Q.button;
+  var field = Q.field;
+  var date = Q.date;
+  var format = Q.format;
+  var longDate = Q.longDate;
+  var hours = Q.hours;
 
-  function el(tag, attrs, children) {
-    var node = document.createElement(tag);
-    Object.keys(attrs || {}).forEach(function (key) {
-      if (key === 'text') node.textContent = attrs[key];
-      else if (key === 'hidden' || key === 'disabled' || key === 'checked') node[key] = !!attrs[key];
-      else if (attrs[key] !== null) node.setAttribute(key, attrs[key]);
-    });
-    (children || []).forEach(function (child) { if (child) node.appendChild(child); });
-    return node;
-  }
-
-  function button(cls, text, onClick, attrs) {
-    var node = el('button', Object.assign({ type: 'button', class: cls, text: text }, attrs || {}));
-    node.addEventListener('click', onClick);
-    return node;
-  }
-
-  function field(label, input) {
-    return el('label', { class: 'acwc-field' }, [el('span', { text: label }), input]);
-  }
-
-  // Las fechas "AAAA-MM-DD" son las de la sede: se leen y se escriben en UTC para que la zona
-  // horaria de quien mira no las corra de día.
-  function date(ymd) { return new Date(ymd + 'T00:00:00Z'); }
-  function format(ymd, options) { return new Intl.DateTimeFormat('es-AR', Object.assign({ timeZone: 'UTC' }, options)).format(date(ymd)); }
-  function longDate(ymd) { return format(ymd, { weekday: 'long', day: 'numeric', month: 'long' }); }
   function addMonths(month, n) {
     var d = date(month + '-01');
     d.setUTCMonth(d.getUTCMonth() + n);
     return d.toISOString().slice(0, 7);
   }
-  function hours(start, end) { return start.replace(/^0/, '').replace(':00', '') + ' a ' + end.replace(/^0/, '').replace(':00', '') + ' h'; }
 
   function load() {
     try { return JSON.parse(sessionStorage.getItem(STORE)) || {}; } catch (e) { return {}; }
@@ -52,13 +35,15 @@
     } catch (e) { /* Sin almacenamiento, sigue sin recordar. */ }
   }
 
-  function mount(root) {
+  /**
+   * "preset" es la ventana emergente: { espacio, dia, hora, dur, token, dialog }. Sin él, es el
+   * calendario de una página y lo elegido puede venir en la dirección.
+   */
+  function mount(root, preset) {
     var cfg = root.dataset;
-    var api = cfg.api + '/api/v1/public/';
     var single = cfg.single === '1';
     var fallback = root.querySelector('.acwc-booking__fallback');
     var live = el('p', { class: 'acwc-booking__live', 'aria-live': 'polite' });
-    var params = new URLSearchParams(window.location.search);
     var stored = single ? {} : load();
     var info = null;
     var spaces = [];
@@ -67,35 +52,26 @@
     var timer = null;
     var pick = { space: null, minutes: 0, month: '', day: '', slot: null };
 
+    function param(name) { return preset ? preset[name === 'acwc_reserva' ? 'token' : name] : Q.param(name); }
+
+    /** Con la cuenta abierta, los horarios y la reserva son los de esa persona. */
+    function scoped(path, body) {
+      if (!Q.user()) return request(path, body);
+      return Q.request('client/' + path, body === undefined ? {} : { method: 'POST', body: body });
+    }
     function request(path, body) {
-      return fetch(api + path, body === undefined ? { headers: { Accept: 'application/json' } } : {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
-      }).then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (json) {
-          if (res.ok) return json;
-          var first = json.errors ? [].concat(json.errors[Object.keys(json.errors)[0]])[0] : null;
-          var error = new Error(res.status === 429 ? 'Hiciste muchos intentos seguidos. Esperá un minuto y probá de nuevo.' : first || json.message || 'Algo no salió bien. Probá de nuevo.');
-          error.status = res.status;
-          throw error;
-        });
-      }, function () { throw new Error('No pudimos conectarnos. Revisá tu conexión y probá de nuevo.'); });
+      return Q.request('public/' + path, body === undefined ? {} : { method: 'POST', body: body });
     }
 
     function money(cents, plain) {
-      var text;
-      try {
-        text = new Intl.NumberFormat('es-AR', { style: 'currency', currency: info.currency, minimumFractionDigits: cents % 100 === 0 ? 0 : 2 }).format(cents / 100);
-      } catch (e) {
-        text = '$ ' + (cents / 100).toLocaleString('es-AR');
-      }
-      return text + (cfg.note && !plain ? ' ' + cfg.note : '');
+      return Q.money(cents, info.currency) + (Q.cfg.note && !plain ? ' ' + Q.cfg.note : '');
     }
 
     function show(step, nodes) {
       clearTimeout(timer);
       live.textContent = '';
       root.dataset.paso = String(step);
-      root.replaceChildren.apply(root, nodes.concat([live]));
+      root.replaceChildren.apply(root, nodes.concat([live]).filter(Boolean));
     }
 
     function say(text) { live.textContent = text; }
@@ -104,14 +80,18 @@
       return pick.space.durations.filter(function (d) { return d.minutes === pick.minutes; })[0];
     }
 
-    function summary(rows) {
-      return el('dl', { class: 'acwc-booking__summary' }, rows.map(function (r) {
-        return el('div', { class: r[2] || null }, [el('dt', { text: r[0] }), el('dd', { text: r[1] })]);
-      }));
+    function summary(rows) { return Q.rows(rows); }
+
+    /** El WhatsApp o el email del coworking, con lo elegido ya escrito. */
+    function contactUrl() {
+      var url = pick.space.contact_url;
+      if (!url || !pick.slot) return url;
+      var text = 'Hola, quiero reservar ' + pick.space.name + ' el ' + longDate(pick.day) + ', de ' + hours(pick.slot.start, pick.slot.end) + '.';
+      return url.replace(/([?&](?:text|body)=)[^&]*/, function (all, key) { return key + encodeURIComponent(text); });
     }
 
-    function contact(text) {
-      return pick.space.contact_url ? el('a', { href: pick.space.contact_url, target: '_blank', rel: 'noopener', text: text }) : null;
+    function contact(text, cls) {
+      return pick.space.contact_url ? el('a', { class: cls || null, href: contactUrl(), target: '_blank', rel: 'noopener', text: text }) : null;
     }
 
     function choose(slug, minutes) {
@@ -123,7 +103,7 @@
     function days(fresh) {
       var key = [pick.space.slug, pick.month, pick.minutes].join('|');
       if (fresh || !cache[key] || Date.now() - cache[key].at > 60000) {
-        cache[key] = { at: Date.now(), promise: request('booking/spaces/' + encodeURIComponent(pick.space.slug) + '/availability?month=' + pick.month + '&minutes=' + pick.minutes).then(function (r) { return r.days; }) };
+        cache[key] = { at: Date.now(), promise: scoped('booking/spaces/' + encodeURIComponent(pick.space.slug) + '/availability?month=' + pick.month + '&minutes=' + pick.minutes).then(function (r) { return r.days; }) };
         cache[key].promise.catch(function () { delete cache[key]; });
       }
       return cache[key].promise;
@@ -138,13 +118,14 @@
       var grid = el('div', { class: 'acwc-booking__grid' });
       var slots = el('div', { class: 'acwc-booking__slots' });
       var side = el('div', { class: 'acwc-booking__summary-wrap' });
-      var go = button('acwc-button acwc-booking__continue', cfg.continue, advance, { disabled: true });
+      var go = button('acwc-button acwc-booking__continue', Q.cfg.continue, advance, { disabled: true });
       var hint = el('p', { class: 'acwc-muted' });
       var spaceSelect = el('select', {}, spaces.map(function (s) {
         return el('option', { value: s.slug, text: s.name + ' · ' + (s.capacity === 1 ? '1 persona' : 'hasta ' + s.capacity + ' personas') });
       }));
       var minutesSelect = el('select');
       var turn = 0;
+      var deposit = null;
 
       function move(n) {
         pick.month = addMonths(pick.month, n);
@@ -155,12 +136,26 @@
 
       function fillDurations() {
         minutesSelect.replaceChildren.apply(minutesSelect, pick.space.durations.map(function (d) {
-          return el('option', { value: String(d.minutes), text: d.label + ' · ' + money(d.price_cents) });
+          return el('option', { value: String(d.minutes), text: d.label + (d.price_cents === null ? '' : ' · ' + money(d.price_cents)) });
         }));
         minutesSelect.value = String(pick.minutes);
         spaceSelect.value = pick.space.slug;
         hint.textContent = { deposit: 'Confirmás con una seña online. ', choice: 'Confirmás con una seña o pagando el total online. ', full: 'Se paga online. ' }[pick.space.online_payment] || 'Se paga en el coworking. ';
+        if (!pick.space.payable) hint.textContent = '';
         hint.textContent += pick.space.cancellation;
+      }
+
+      /** Lo que se paga hoy (o las horas que se usan) para el horario elegido. */
+      function today() {
+        var slot = pick.slot;
+        deposit = null;
+        if (!slot) return;
+        quote('deposit').then(function (q) {
+          if (slot !== pick.slot || q.error) return;
+          deposit = q.source !== 'paid' && q.sources.length ? ['Con tus horas', Q.duration(q.covered_minutes)]
+            : q.online_payment === 'none' || !q.deposit_cents || q.deposit_cents >= q.total_cents ? null : ['Seña para confirmar', money(q.deposit_cents)];
+          paintSummary();
+        }).catch(function () { /* Es un dato de más: se ve en el paso siguiente. */ });
       }
 
       function paintSummary() {
@@ -168,7 +163,8 @@
           ['Espacio', pick.space.name],
           ['Día', pick.day ? longDate(pick.day) : 'Elegí un día'],
           ['Horario', pick.slot ? hours(pick.slot.start, pick.slot.end) : 'Elegí un horario'],
-          ['Valor', money(duration().price_cents)],
+          duration().price_cents === null ? null : ['Valor', money(duration().price_cents)],
+          deposit && pick.slot ? deposit : null,
         ]));
         go.disabled = !pick.slot;
       }
@@ -188,7 +184,9 @@
           return button('acwc-slot', s.start, function (e) {
             pick.slot = s;
             press(slots, e.currentTarget);
+            deposit = null;
             paintSummary();
+            today();
             // En el celular el resumen queda abajo: acerca el botón para seguir.
             go.scrollIntoView({ block: 'nearest' });
             say('Elegiste ' + longDate(pick.day) + ', de ' + hours(s.start, s.end) + '.');
@@ -200,7 +198,7 @@
         });
         if (free === 0) {
           var link = contact('Escribinos');
-          var empty = el('p', { class: 'acwc-muted', text: cfg.empty + (link ? ' ' : '') }, [link]);
+          var empty = el('p', { class: 'acwc-muted', text: Q.cfg.empty + (link ? ' ' : '') }, [link]);
           if (link) empty.appendChild(document.createTextNode('.'));
           nodes.push(empty);
         }
@@ -258,6 +256,7 @@
           paintGrid(data);
           paintSlots(list);
           paintSummary();
+          today();
           say(month.textContent);
         }).catch(function (err) {
           if (mine !== turn) return;
@@ -268,6 +267,11 @@
 
       function advance() {
         if (!pick.slot) return;
+        if (single && !cfg.page) {
+          // Sin página Reservar, sigue en la ventana.
+          Q.book({ espacio: pick.space.slug, dia: pick.day, hora: pick.slot.start, dur: pick.minutes / 60 });
+          return;
+        }
         if (single) {
           var url = new URL(cfg.page, window.location.href);
           url.searchParams.set('espacio', pick.space.slug);
@@ -304,14 +308,44 @@
     // --- Paso 2: datos y pago --------------------------------------------------------------
 
     function quote(pay) {
-      return request('booking/quote', { space: pick.space.slug, date: pick.day, start: pick.slot.start, minutes: pick.minutes, pay: pay });
+      return scoped('booking/quote', { space: pick.space.slug, date: pick.day, start: pick.slot.start, minutes: pick.minutes, pay: pay, source: pick.source || null, company_id: pick.company || null });
+    }
+
+    /** Ingresar desde acá y seguir con el mismo horario. */
+    function identify(note) {
+      var box = el('div', { class: 'acwc-register' });
+      show(2, [box, el('aside', { class: 'acwc-booking__aside' }, [
+        el('h3', { text: 'Tu reserva' }),
+        summary([['Espacio', pick.space.name], ['Día', longDate(pick.day)], ['Horario', hours(pick.slot.start, pick.slot.end)]]),
+        button('acwc-link', 'Volver', function () { calendar(); }),
+      ])]);
+      Q.auth(box, { note: note, done: function () { ignore = true; details(); } });
+    }
+
+    /** Falta conectar Mercado Pago: el horario se ve, pero la reserva se termina con el coworking. */
+    function byContact(q) {
+      var link = contact(pick.space.contact_url && pick.space.contact_url.indexOf('mailto:') === 0 ? 'Reservar por email' : 'Reservar por WhatsApp', 'acwc-button');
+      var title = el('h3', { text: 'Terminá tu reserva', tabindex: '-1' });
+      show(2, [
+        el('div', { class: 'acwc-register' }, [el('div', { class: 'acwc-form' }, [
+          el('div', { class: 'acwc-booking__head' }, [title, el('span', { class: 'acwc-booking__step', text: 'Paso 2 de 2' })]),
+          el('p', { text: link ? 'El horario está libre. Escribinos y te lo confirmamos: el mensaje ya va con lo que elegiste.' : 'El horario está libre. Comunicate con el coworking para confirmarlo.' }),
+          el('div', { class: 'acwc-actions' }, [link, button('acwc-link', 'Cambiar el horario', function () { calendar(); })]),
+        ])]),
+        el('aside', { class: 'acwc-booking__aside' }, [el('h3', { text: 'Tu reserva' }), summary([
+          ['Espacio', pick.space.name], ['Día', longDate(pick.day)], ['Horario', hours(pick.slot.start, pick.slot.end)], ['Total', money(q.total_cents), 'acwc-booking__total'],
+        ])]),
+      ]);
+      title.focus();
     }
 
     function details(trigger) {
       if (trigger) trigger.disabled = true;
       var pay = person.pay || 'deposit';
+      if (pick.space.needs_account && !Q.user()) return Promise.resolve(identify('Para reservar este espacio, ingresá o creá tu cuenta.'));
       return quote(pay).then(function (q) {
         if (q.error) return calendar(q.error + ' Elegí otro horario.');
+        if (!q.payable) return byContact(q);
         form(q, pay);
       }).catch(function (err) { return calendar(err.message); });
     }
@@ -323,7 +357,8 @@
           ['Espacio', pick.space.name],
           ['Día', longDate(pick.day)],
           ['Horario', hours(pick.slot.start, pick.slot.end)],
-          ['Total', money(q.total_cents)],
+          q.covered_minutes > 0 ? ['Usás de tus horas', Q.duration(q.covered_minutes)] : null,
+          q.total_cents > 0 || !q.covered_minutes ? ['Total', money(q.total_cents)] : null,
           q.online_cents > 0 ? [q.balance_cents > 0 ? 'Seña de hoy' : 'Pagás hoy', money(q.online_cents), 'acwc-booking__total'] : null,
           q.balance_cents > 0 ? ['Saldo en el coworking', money(q.balance_cents), q.online_cents > 0 ? null : 'acwc-booking__total'] : null,
         ].filter(Boolean)),
@@ -332,6 +367,7 @@
     }
 
     function form(q, pay) {
+      var user = Q.user();
       function input(name, attrs) { return el('input', Object.assign({ name: name, required: 'required', value: person[name] || '' }, attrs)); }
       var first = input('first_name', { maxlength: '100', autocomplete: 'given-name' });
       var last = input('last_name', { maxlength: '100', autocomplete: 'family-name' });
@@ -345,14 +381,14 @@
       var error = el('p', { class: 'acwc-error', hidden: true, role: 'alert' });
       var submit = el('button', { type: 'submit', class: 'acwc-button' });
       var box = el('aside', { class: 'acwc-booking__aside' });
-      var policyText = el('span', { text: 'Acepto la ' }, [cfg.policy
-        ? el('a', { href: cfg.policy, target: '_blank', rel: 'noopener', text: 'política de reservas y cancelaciones' })
+      var policyText = el('span', { text: 'Acepto la ' }, [Q.cfg.policy
+        ? el('a', { href: Q.cfg.policy, target: '_blank', rel: 'noopener', text: 'política de reservas y cancelaciones' })
         : el('span', { text: 'política de reservas y cancelaciones' })]);
       var choice = null;
 
       function paint() {
         box.replaceChildren.apply(box, aside(q));
-        submit.textContent = q.online_cents > 0 ? cfg.pay : 'Confirmar la reserva';
+        submit.textContent = q.online_cents > 0 ? Q.cfg.pay : 'Confirmar la reserva';
         if (choice) {
           choice.options[0].textContent = 'La seña: ' + money(q.deposit_cents);
           choice.options[1].textContent = 'El total: ' + money(q.total_cents);
@@ -360,10 +396,25 @@
       }
 
       function remember() {
-        person = { first_name: first.value, last_name: last.value, email: email.value, phone: phone.value, notes: notes.value, coupon: coupon.value, pay: pay, accept_policy: policy.checked };
+        person = { first_name: first.value, last_name: last.value, email: email.value, phone: phone.value, source: pick.source, notes: notes.value, coupon: coupon.value, pay: pay, accept_policy: policy.checked };
       }
 
-      if (q.online_payment === 'choice') {
+      var source = null;
+      if (user && q.sources.length > 1) {
+        source = el('select', {}, q.sources.map(function (s, i) {
+          return el('option', { value: String(i), disabled: !s.available, text: s.label + (s.balance_minutes ? ' · te quedan ' + Q.duration(s.balance_minutes) : '') + (s.available || !s.reason ? '' : ' (' + s.reason + ')') });
+        }));
+        q.sources.forEach(function (s, i) { if (s.source === q.source && s.company_id === q.company_id) source.value = String(i); });
+        source.addEventListener('change', function () {
+          var s = q.sources[Number(source.value)];
+          remember();
+          pick.source = s.source;
+          pick.company = s.company_id;
+          details(submit);
+        });
+      }
+
+      if (q.online_payment === 'choice' && q.total_cents > 0) {
         choice = el('select', {}, [el('option', { value: 'deposit' }), el('option', { value: 'full' })]);
         choice.value = pay;
         choice.addEventListener('change', function () {
@@ -382,7 +433,10 @@
           el('h3', { text: 'Tus datos', tabindex: '-1' }),
           el('span', { class: 'acwc-booking__step', text: 'Paso 2 de 3' }),
         ]),
-        el('div', { class: 'acwc-grid' }, [field('Nombre', first), field('Apellido', last), field('Email', email), field('WhatsApp', phone)]),
+        user ? el('p', { class: 'acwc-muted', text: 'Reservás con tu cuenta: ' + [user.first_name, user.last_name].filter(Boolean).join(' ') + ' (' + user.email + ').' })
+          : el('p', { class: 'acwc-auth__switch' }, [el('span', { text: '¿Ya tenés cuenta? ' }), button('acwc-link', 'Ingresá', function () { remember(); identify(); })]),
+        user ? null : el('div', { class: 'acwc-grid' }, [field('Nombre', first), field('Apellido', last), field('Email', email), field('WhatsApp', phone)]),
+        source ? field('Cómo la pagás', source) : null,
         field('Notas (opcional)', notes),
         choice ? field('Cuánto pagás hoy', choice) : null,
         q.online_cents > 0 ? field('¿Tenés un cupón? (opcional)', coupon) : null,
@@ -399,12 +453,12 @@
         error.hidden = true;
         submit.disabled = true;
         say('Guardando el horario…');
-        request('bookings', {
+        scoped('bookings', Object.assign({
           space: pick.space.slug, date: pick.day, start: pick.slot.start, minutes: pick.minutes, pay: pay,
-          first_name: first.value, last_name: last.value, email: email.value, phone: phone.value, notes: notes.value || null,
+          source: q.source, company_id: q.company_id, notes: notes.value || null,
           coupon: coupon.value.trim() || null, accept_policy: policy.checked, website: trap.value,
-          return_url: window.location.href, replace: load().token || null,
-        }).then(function (booking) {
+          return_url: Q.here(), replace: load().token || null,
+        }, user ? {} : { first_name: first.value, last_name: last.value, email: email.value, phone: phone.value })).then(function (booking) {
           if (!booking.token) return;
           if (booking.checkout_url) {
             save({ token: booking.token, person: person });
@@ -453,7 +507,7 @@
       save(null);
       // Así, al recargar, se vuelve a ver la confirmación.
       var here = new URL(window.location.href);
-      ['espacio', 'dia', 'hora', 'dur'].forEach(function (k) { here.searchParams.delete(k); });
+      PARAMS.forEach(function (k) { here.searchParams.delete(k); });
       here.searchParams.set('acwc_reserva', booking.token);
       window.history.replaceState(null, '', here.toString());
       done(booking);
@@ -502,33 +556,36 @@
           ['Espacio', booking.space_name],
           ['Día', longDate(booking.date)],
           ['Horario', hours(booking.start, booking.end)],
-          ['Total', money(booking.total_cents)],
+          booking.total_cents > 0 ? ['Total', money(booking.total_cents)] : null,
           booking.balance_cents > 0 ? ['Saldo en el coworking', money(booking.balance_cents), 'acwc-booking__total'] : null,
         ].filter(Boolean)),
         el('div', { class: 'acwc-actions' }, [
-          el('a', { class: 'acwc-button', href: api + 'bookings/' + booking.token + '/calendar.ics', text: 'Agregar a mi calendario' }),
-          el('a', { class: 'acwc-link', href: info.account_url, text: 'Mi cuenta' }),
-          info.signup_url ? el('a', { class: 'acwc-link', href: info.signup_url, text: 'Crear mi cuenta' }) : null,
+          el('a', { class: 'acwc-button', href: Q.cfg.api + '/api/v1/public/bookings/' + booking.token + '/calendar.ics', text: 'Agregar a mi calendario' }),
+          Q.user() ? el('a', { class: 'acwc-link', href: '#acwc-ingresar=reservas', text: 'Ver mis reservas' }) : null,
+          !Q.user() && info.signup_url ? el('a', { class: 'acwc-link', href: '#acwc-crear-cuenta', text: 'Crear mi cuenta' }) : null,
         ]),
       ])]);
       title.focus();
+      if (Q.user()) Q.updated();
     }
 
     // --- Arranque --------------------------------------------------------------------------
 
     function start() {
-      var token = params.get('acwc_reserva') || stored.token;
-      if (!single && token) {
-        return request('bookings/' + encodeURIComponent(token)).then(settle).catch(function () { save({ person: person }); return fresh(); });
-      }
-      return fresh();
+      var token = param('acwc_reserva');
+      if (single || !(token || stored.token)) return fresh();
+      return request('bookings/' + encodeURIComponent(token || stored.token)).then(function (booking) {
+        // Una reserva a medias de otro espacio no tapa la que quiere hacer ahora.
+        if (!token && preset && (booking.status !== 'pending_payment' || booking.space !== preset.espacio)) return fresh();
+        return settle(booking);
+      }).catch(function () { save({ person: person }); return fresh(); });
     }
 
     function fresh() {
-      var day = params.get('dia') || '';
-      var hour = params.get('hora') || '';
-      var minutes = Math.round(Number(params.get('dur') || 0) * 60);
-      choose(cfg.space || params.get('espacio') || '', minutes);
+      var day = param('dia') || '';
+      var hour = param('hora') || '';
+      var minutes = Math.round(Number(param('dur') || 0) * 60);
+      choose(cfg.space || param('espacio') || '', minutes);
       if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day >= pick.space.today && day.slice(0, 7) <= pick.space.last_month) {
         pick.day = day;
         pick.month = day.slice(0, 7);
@@ -539,26 +596,60 @@
       });
     }
 
-    request('booking').then(function (data) {
+    function ready(data) {
       info = data;
       var categories = (cfg.categories || '').split(',').filter(Boolean);
       spaces = data.spaces.filter(function (s) {
         if (cfg.space) return cfg.selector !== 'no' || s.slug === cfg.space;
         return categories.length === 0 || categories.indexOf(s.category) !== -1;
       });
+      return spaces.length > 0 && (!cfg.space || spaces.some(function (s) { return s.slug === cfg.space; }));
+    }
+
+    var ignore = false;
+    function changed() {
+      if (!root.isConnected) return window.removeEventListener('acwc:session', changed);
+      // Ingresó en medio de esta reserva: sigue donde estaba.
+      if (ignore) { ignore = false; return; }
+      cache = {};
+      pick.source = pick.company = null;
+      // Al ingresar o salir cambian las duraciones y las horas a favor.
+      if (root.dataset.paso !== '1' || !pick.space) return;
+      scoped('booking').then(function (data) {
+        if (!ready(data)) return;
+        choose(pick.space.slug, pick.minutes);
+        calendar();
+      }).catch(function () { /* Queda lo que ya se ve. */ });
+    }
+    window.addEventListener('acwc:session', changed);
+
+    if (preset) show(1, [el('p', { class: 'acwc-muted', text: 'Buscando horarios…' })]);
+    scoped('booking').then(function (data) {
       // El espacio de esta página no se reserva en el sitio: queda su botón.
-      if (spaces.length === 0 || (cfg.space && !spaces.some(function (s) { return s.slug === cfg.space; }))) return;
-      return start();
-    }).catch(function () { if (fallback && !fallback.isConnected) show(1, [fallback]); });
+      if (ready(data)) return start();
+      if (preset) show(1, [el('p', { class: 'acwc-notice', text: 'Este espacio no se puede reservar online por ahora. Escribinos y lo coordinamos.' })]);
+    }).catch(function (err) {
+      if (preset) show(1, [el('p', { class: 'acwc-error', role: 'alert', text: err.message })]);
+      else if (fallback && !fallback.isConnected) show(1, [fallback]);
+    });
   }
 
-  function boot() {
-    document.querySelectorAll('.acwc-booking[data-api]').forEach(mount);
-  }
-  // Volver con "Atrás" desde Mercado Pago puede mostrar la página congelada: se carga de nuevo.
-  window.addEventListener('pageshow', function (e) {
-    if (e.persisted && document.querySelector('.acwc-booking[data-api]')) window.location.reload();
+  /** La ventana de reserva: el mismo formulario, con lo que ya se sepa elegido. */
+  Q.book = function (preset) {
+    preset = preset || {};
+    var root = el('div', { class: 'acwc-booking', 'data-paso': '1', 'data-space': preset.espacio && !preset.token ? preset.espacio : '', 'data-selector': 'si' });
+    var dialog = Q.dialog('Reservar', function () { Q.dropParams(['acwc_reserva']); });
+    dialog.body.appendChild(root);
+    preset.dialog = dialog;
+    mount(root, preset);
+  };
+
+  Q.ready(function () {
+    var roots = document.querySelectorAll('.acwc-booking[data-single]');
+    roots.forEach(function (root) { mount(root); });
+    // Volvió de pagar una reserva hecha en la ventana: se vuelve a abrir (salvo que la página ya
+    // tenga el calendario completo, que la muestra).
+    var full = Array.prototype.some.call(roots, function (root) { return root.dataset.single !== '1'; });
+    if (Q.param('acwc_reserva') && !full) Q.book({ token: Q.param('acwc_reserva') });
   });
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
 })();

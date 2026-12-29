@@ -6,11 +6,10 @@ defined('ABSPATH') || exit;
  * Ajustes → Quorker: la dirección del coworking en Quorker, la clave del conector, las direcciones
  * de las páginas de espacios y eventos, y a dónde llevan los botones "Reservar" y "Quiero este plan":
  *
- * - portal (por defecto): al portal de clientes de Quorker, con el espacio ya elegido (el cliente
- *   entra con su cuenta);
+ * - sitio (por defecto): se abre una ventana en este mismo sitio con el calendario del espacio o con
+ *   la compra del plan;
+ * - portal: al portal de clientes de Quorker, con el espacio ya elegido (entra con su cuenta);
  * - whatsapp: a un chat de WhatsApp con el mensaje armado ({espacio} o {plan} se reemplazan);
- * - sitio: a la página de este sitio con el calendario de reserva ([quorker_reserva]); los planes
- *   siguen yendo al portal;
  * - url: a otra dirección (un formulario de contacto, por ejemplo).
  *
  * Muestra el estado de la última sincronización y permite sincronizar a mano.
@@ -27,7 +26,7 @@ final class ACWC_Settings
         'events_slug' => 'eventos',
         'spaces_slug' => 'espacios',
         'auto_content' => true,
-        'book_mode' => 'portal',
+        'book_mode' => 'sitio',
         'whatsapp' => '',
         'book_message' => 'Hola, quiero reservar {espacio}.',
         'plan_message' => 'Hola, me interesa el plan {plan}.',
@@ -38,6 +37,8 @@ final class ACWC_Settings
         'site_booking' => true,
         'booking_page' => 0,
         'policy_page' => 0,
+        'account_page' => 0,
+        'terms_page' => 0,
         'continue_label' => 'Continuar',
         'pay_label' => 'Pagar con Mercado Pago',
         'no_slots_text' => 'Para esta duración no hay horarios este día.',
@@ -52,9 +53,11 @@ final class ACWC_Settings
         add_action('admin_init', [self::class, 'register']);
         add_action('admin_post_acwc_sync', [self::class, 'sync_now']);
         // Los botones guardados en cada espacio cambian con estos ajustes: se vuelve a sincronizar.
-        add_action('update_option_'.self::OPTION, static function (): void {
-            wp_schedule_single_event(time(), ACWC_Sync::CRON_HOOK);
-        });
+        foreach (['update_option_', 'add_option_'] as $hook) {
+            add_action($hook.self::OPTION, static function (): void {
+                wp_schedule_single_event(time(), ACWC_Sync::CRON_HOOK);
+            });
+        }
         add_filter('plugin_action_links_'.plugin_basename(ACWC_FILE), static function (array $links): array {
             array_unshift($links, '<a href="'.esc_url(admin_url('options-general.php?page='.self::PAGE)).'">Ajustes</a>');
 
@@ -63,7 +66,7 @@ final class ACWC_Settings
     }
 
     /**
-     * @return array{api_url: string, key: string, events_slug: string, spaces_slug: string, auto_content: bool, book_mode: string, whatsapp: string, book_message: string, plan_message: string, custom_url: string, book_label: string, plan_label: string, site_booking: bool, booking_page: int, policy_page: int, continue_label: string, pay_label: string, no_slots_text: string, price_note: string}
+     * @return array{api_url: string, key: string, events_slug: string, spaces_slug: string, auto_content: bool, book_mode: string, whatsapp: string, book_message: string, plan_message: string, custom_url: string, book_label: string, plan_label: string, site_booking: bool, booking_page: int, policy_page: int, account_page: int, terms_page: int, continue_label: string, pay_label: string, no_slots_text: string, price_note: string}
      */
     public static function get(): array
     {
@@ -74,8 +77,9 @@ final class ACWC_Settings
         $s['spaces_slug'] = (string) $s['spaces_slug'] ?: 'espacios';
         $s['auto_content'] = (bool) $s['auto_content'];
         $s['site_booking'] = (bool) $s['site_booking'];
-        $s['booking_page'] = (int) $s['booking_page'];
-        $s['policy_page'] = (int) $s['policy_page'];
+        foreach (['booking_page', 'policy_page', 'account_page', 'terms_page'] as $page) {
+            $s[$page] = (int) $s[$page];
+        }
         $s['book_mode'] = in_array($s['book_mode'], self::MODES, true) ? $s['book_mode'] : 'portal';
         foreach (['book_label', 'plan_label', 'book_message', 'plan_message', 'continue_label', 'pay_label', 'no_slots_text'] as $text) {
             $s[$text] = (string) $s[$text] ?: self::DEFAULTS[$text];
@@ -88,8 +92,11 @@ final class ACWC_Settings
     public static function book_url(string $space, string $portalUrl, string $slug = ''): string
     {
         $s = self::get();
-        if ($s['book_mode'] === 'sitio' && $s['site_booking'] && ($page = ACWC_Booking::page_url()) !== '') {
-            return $slug === '' ? $page : add_query_arg('espacio', $slug, $page);
+        if ($s['book_mode'] === 'sitio' && $s['site_booking']) {
+            // Se abre en una ventana (account.js). La página es para quien lo abre en otra pestaña.
+            $page = self::page_link('booking_page');
+
+            return $page === '' || $slug === '' ? ($page ?: '#acwc-reservar'.($slug === '' ? '' : '='.$slug)) : add_query_arg('espacio', $slug, $page);
         }
 
         return self::target(str_replace('{espacio}', $space, self::get()['book_message']), $portalUrl);
@@ -114,9 +121,22 @@ final class ACWC_Settings
         return ['url' => $inquiryUrl, 'label' => str_starts_with($inquiryUrl, 'https://wa.me/') ? 'Consultar por WhatsApp' : 'Consultar'];
     }
 
-    /** A dónde lleva "Quiero este plan". */
-    public static function plan_url(string $plan, string $portalUrl): string
+    /** La dirección de una página elegida en los ajustes, o '' si no hay o no está publicada. */
+    public static function page_link(string $key): string
     {
+        $id = (int) self::get()[$key];
+
+        return $id > 0 && get_post_status($id) === 'publish' ? (string) get_permalink($id) : '';
+    }
+
+    /** A dónde lleva "Quiero este plan". */
+    public static function plan_url(string $plan, string $portalUrl, int $id = 0): string
+    {
+        $s = self::get();
+        if ($s['book_mode'] === 'sitio' && $s['site_booking'] && $id > 0) {
+            return '#acwc-plan='.$id;
+        }
+
         return self::target(str_replace('{plan}', $plan, self::get()['plan_message']), $portalUrl);
     }
 
@@ -170,6 +190,8 @@ final class ACWC_Settings
                     'site_booking' => ! empty($input['site_booking']),
                     'booking_page' => absint($input['booking_page'] ?? 0),
                     'policy_page' => absint($input['policy_page'] ?? 0),
+                    'account_page' => absint($input['account_page'] ?? 0),
+                    'terms_page' => absint($input['terms_page'] ?? 0),
                     'continue_label' => $text('continue_label'),
                     'pay_label' => $text('pay_label'),
                     'no_slots_text' => $text('no_slots_text'),
@@ -187,7 +209,7 @@ final class ACWC_Settings
         $s = self::get();
         $last = get_option('acwc_last_sync', null);
         $name = static fn (string $key): string => esc_attr(self::OPTION.'['.$key.']');
-        $labels = ['plans' => 'planes', 'spaces' => 'espacios', 'events' => 'eventos'];
+        $labels = ['plans' => 'planes', 'spaces' => 'espacios', 'events' => 'eventos', 'pages' => 'página de Mi cuenta'];
         ?>
         <div class="wrap">
             <h1>Quorker</h1>
@@ -240,7 +262,7 @@ final class ACWC_Settings
                         <td>
                             <fieldset>
                                 <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="portal" <?php checked($s['book_mode'], 'portal'); ?>> El portal de clientes de Quorker (reservan y pagan con su cuenta)</label><br>
-                                <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="sitio" <?php checked($s['book_mode'], 'sitio'); ?>> En el sitio: la página Reservar, con el espacio elegido (los planes van al portal)</label><br>
+                                <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="sitio" <?php checked($s['book_mode'], 'sitio'); ?>> En el sitio: se abre una ventana para reservar ese espacio o contratar ese plan</label><br>
                                 <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="whatsapp" <?php checked($s['book_mode'], 'whatsapp'); ?>> Un chat de WhatsApp con el mensaje armado</label><br>
                                 <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="url" <?php checked($s['book_mode'], 'url'); ?>> Otra dirección</label>
                             </fieldset>
@@ -274,16 +296,16 @@ final class ACWC_Settings
                     </tr>
                 </table>
 
-                <h2>Reservar en el sitio</h2>
+                <h2>Reservas y cuentas en el sitio</h2>
                 <table class="form-table" role="presentation">
                     <tr>
                         <th scope="row">Activar</th>
                         <td>
-                            <label><input type="checkbox" name="<?php echo $name('site_booking'); ?>" value="1" <?php checked($s['site_booking']); ?>> El calendario <code>[quorker_reserva]</code> toma reservas y pagos sin cuenta</label>
-                            <p class="description">Apagado, en su lugar aparece el botón Reservar. En Quorker tienen que estar cargada la dirección de este sitio y, para cobrar, Mercado Pago conectado.</p>
+                            <label><input type="checkbox" name="<?php echo $name('site_booking'); ?>" value="1" <?php checked($s['site_booking']); ?>> Reservar, contratar planes, inscribirse y entrar a la cuenta sin salir de este sitio</label>
+                            <p class="description">Apagado, los botones llevan a Quorker. En Quorker tiene que estar cargada la dirección de este sitio. Sin Mercado Pago conectado se ven los horarios y la reserva se termina por WhatsApp o email.</p>
                         </td>
                     </tr>
-                    <?php foreach (['booking_page' => ['Página Reservar', 'La que tiene [quorker_reserva] con todos los pasos.'], 'policy_page' => ['Política de reservas', 'La que se acepta antes de pagar.']] as $key => [$label, $help]) { ?>
+                    <?php foreach (['booking_page' => ['Página Reservar', 'La que tiene [quorker_reserva] con todos los pasos.'], 'policy_page' => ['Política de reservas', 'La que se acepta antes de pagar una reserva.'], 'account_page' => ['Página Mi cuenta', 'La que tiene [quorker_mi_cuenta]. Los mails de Quorker y los pagos vuelven ahí.'], 'terms_page' => ['Términos y condiciones', 'La que se acepta al contratar un plan.']] as $key => [$label, $help]) { ?>
                     <tr>
                         <th scope="row"><label for="acwc-<?php echo esc_attr($key); ?>"><?php echo esc_html($label); ?></label></th>
                         <td><?php wp_dropdown_pages(['name' => self::OPTION.'['.$key.']', 'id' => 'acwc-'.$key, 'selected' => (int) $s[$key], 'show_option_none' => '— Elegir —', 'option_none_value' => '0']); ?><p class="description"><?php echo esc_html($help); ?></p></td>
@@ -323,7 +345,9 @@ final class ACWC_Settings
             <h2>Cómo usarlo</h2>
             <ul style="list-style: disc; padding-left: 20px">
                 <li><strong>Espacios:</strong> cada espacio con página pública en Quorker tiene su página en <code><?php echo esc_html(home_url('/'.$s['spaces_slug'].'/')); ?></code> (tipo de contenido <code>acw_space</code>, categorías en <code>acw_space_category</code>). La lista: <code>[quorker_espacios]</code> (con <code>categoria="salas"</code>, <code>cantidad="6"</code> o <code>columnas="2"</code>). El botón suelto: <code>[quorker_reservar espacio="identificador"]</code>.</li>
-                <li><strong>Planes:</strong> <code>[quorker_planes]</code> muestra los planes y, con <code>packs="si"</code>, los packs de horas.</li>
+                <li><strong>Planes:</strong> <code>[quorker_planes]</code> muestra los planes y, con <code>packs="si"</code>, los packs de horas. Con <code>contiene="alocasia"</code> se ven solo los que tienen ese texto en el nombre.</li>
+                <li><strong>Reservas:</strong> <code>[quorker_reserva]</code> es el calendario completo. Los botones Reservar abren el mismo calendario en una ventana.</li>
+                <li><strong>Cuenta:</strong> <code>[quorker_mi_cuenta]</code> muestra el ingreso o, si ya ingresó, sus reservas, su plan, sus entradas y sus pagos. <code>[quorker_crear_cuenta]</code> es el alta. En el menú también sirven los links <code>#acwc-reservar</code>, <code>#acwc-ingresar</code> y <code>#acwc-crear-cuenta</code>.</li>
                 <li><strong>Eventos:</strong> cada evento publicado tiene su página en <code><?php echo esc_html(home_url('/'.$s['events_slug'].'/')); ?></code> (<code>acw_event</code>). La lista: <code>[quorker_eventos]</code>. El formulario de inscripción: <code>[quorker_evento_inscripcion]</code> en la plantilla del evento (o con <code>evento="identificador"</code> en cualquier página).</li>
                 <li><strong>Elementor y JetEngine:</strong> diseñá las páginas con plantillas (individual y archivo) y los campos <code>acw_*</code>; apagá el contenido automático.</li>
             </ul>

@@ -11,7 +11,9 @@ defined('ABSPATH') || exit;
  *   de un espacio no hace falta el atributo.
  *   Si el espacio se reserva "solo consultando", dice "Consultar" y lleva al WhatsApp del coworking.
  * - [quorker_reserva]: el calendario para reservar y pagar en el sitio (ACWC_Booking).
- * - [quorker_planes packs="si"]: los planes de membresía (y los packs de horas).
+ * - [quorker_planes packs="si" contiene="alocasia"]: los planes de membresía (y los packs de horas).
+ * - [quorker_mi_cuenta]: el ingreso o, con la sesión abierta, la cuenta del cliente.
+ * - [quorker_crear_cuenta]: el alta, con los campos que pide el coworking.
  * - [quorker_evento_inscripcion evento="identificador"]: el formulario de inscripción. En la página de
  *   un evento no hace falta el atributo. Lee las entradas en vivo de Quorker y manda la inscripción
  *   directo allá (Quorker habilita este sitio en "Sitio web").
@@ -30,12 +32,10 @@ final class ACWC_Shortcodes
         add_shortcode('quorker_espacios', [self::class, 'spaces']);
         add_shortcode('quorker_reservar', [self::class, 'book_button']);
         add_shortcode('quorker_planes', [self::class, 'plans']);
+        add_shortcode('quorker_mi_cuenta', [self::class, 'account']);
+        add_shortcode('quorker_crear_cuenta', [self::class, 'signup']);
         add_filter('the_content', [self::class, 'event_content'], 20);
         add_filter('the_content', [self::class, 'space_content'], 20);
-        add_action('wp_enqueue_scripts', static function (): void {
-            wp_register_script('acwc-registration', ACWC_URL.'assets/registration.js', [], ACWC_VERSION, true);
-            wp_register_style('acwc', ACWC_URL.'assets/acwc.css', [], ACWC_VERSION);
-        });
     }
 
     // --- Espacios -------------------------------------------------------------------------
@@ -154,8 +154,12 @@ final class ACWC_Shortcodes
      */
     public static function plans($atts): string
     {
-        $atts = shortcode_atts(['packs' => 'no', 'columnas' => '3'], is_array($atts) ? $atts : [], 'quorker_planes');
+        $atts = shortcode_atts(['packs' => 'no', 'columnas' => '3', 'contiene' => ''], is_array($atts) ? $atts : [], 'quorker_planes');
         $catalog = ACWC_Plans::all();
+        $filter = sanitize_title($atts['contiene']);
+        if ($filter !== '') {
+            $catalog['plans'] = array_values(array_filter($catalog['plans'], static fn (array $p): bool => str_contains(sanitize_title((string) $p['name']), $filter)));
+        }
         if ($catalog['plans'] === []) {
             return '<p class="acwc-muted">Por ahora no hay planes para mostrar.</p>';
         }
@@ -173,7 +177,7 @@ final class ACWC_Shortcodes
             if ((int) ($plan['trial_days'] ?? 0) > 0) {
                 $lines[] = (int) $plan['trial_days'].' días de prueba';
             }
-            $url = ACWC_Settings::plan_url((string) $plan['name'], (string) ($plan['signup_url'] ?? ''));
+            $url = ACWC_Settings::plan_url((string) $plan['name'], (string) ($plan['signup_url'] ?? ''), (int) ($plan['id'] ?? 0));
             $cards .= sprintf(
                 '<article class="acwc-card acwc-plan"><div class="acwc-card__body"><h3 class="acwc-card__title">%s</h3><p class="acwc-plan__price"><strong>%s</strong> <span class="acwc-muted">%s</span></p>%s%s<div class="acwc-actions"><a class="acwc-button" href="%s"%s>%s</a></div></div></article>',
                 esc_html((string) $plan['name']),
@@ -182,7 +186,7 @@ final class ACWC_Shortcodes
                 ! empty($plan['description']) ? '<p>'.esc_html((string) $plan['description']).'</p>' : '',
                 $lines === [] ? '' : '<ul class="acwc-plan__list">'.implode('', array_map(static fn (string $l): string => '<li>'.esc_html($l).'</li>', $lines)).'</ul>',
                 esc_url($url),
-                $settings['book_mode'] !== 'url' ? ' target="_blank" rel="noopener"' : '',
+                ! in_array($settings['book_mode'], ['url', 'sitio'], true) || str_starts_with($url, 'http') && $settings['book_mode'] === 'sitio' ? ' target="_blank" rel="noopener"' : '',
                 esc_html($settings['plan_label'])
             );
         }
@@ -197,6 +201,33 @@ final class ACWC_Shortcodes
         }
 
         return $html;
+    }
+
+    // --- Cuenta ---------------------------------------------------------------------------
+
+    public static function account(): string
+    {
+        return self::client('acwc-account', '/mi-cuenta', 'Mi cuenta');
+    }
+
+    public static function signup(): string
+    {
+        return self::client('acwc-signup', '/registro', 'Crear mi cuenta');
+    }
+
+    /** El lugar donde el script dibuja la cuenta o el alta. Apagado en los ajustes, el link a Quorker. */
+    private static function client(string $class, string $path, string $label): string
+    {
+        $api = ACWC_Settings::get()['api_url'];
+        if ($api === '') {
+            return current_user_can('manage_options') ? '<p><em>Quorker: falta la dirección del coworking.</em></p>' : '';
+        }
+        ACWC_Assets::load();
+        $link = sprintf('<a class="acwc-button" href="%s">%s</a>', esc_url($api.$path), esc_html($label));
+
+        return ACWC_Assets::enabled()
+            ? sprintf('<div class="%s"><p class="acwc-muted">Cargando…</p><noscript>%s</noscript></div>', esc_attr($class), $link)
+            : $link;
     }
 
     // --- Eventos --------------------------------------------------------------------------
@@ -215,12 +246,10 @@ final class ACWC_Shortcodes
         if ($slug === '' || $api === '') {
             return current_user_can('manage_options') ? '<p><em>Quorker: falta el evento o la dirección del coworking.</em></p>' : '';
         }
-        wp_enqueue_script('acwc-registration');
-        wp_enqueue_style('acwc');
+        ACWC_Assets::load();
 
         return sprintf(
-            '<div id="inscripcion" class="acwc-register" data-api="%s" data-event="%s" data-site="%s"><p class="acwc-muted">Cargando el formulario…</p><noscript>Para inscribirte, activá JavaScript o entrá a <a href="%s">la página del evento</a>.</noscript></div>',
-            esc_attr($api),
+            '<div id="inscripcion" class="acwc-register" data-event="%s" data-site="%s"><p class="acwc-muted">Cargando el formulario…</p><noscript>Para inscribirte, activá JavaScript o entrá a <a href="%s">la página del evento</a>.</noscript></div>',
             esc_attr($slug),
             esc_attr(get_bloginfo('name')),
             esc_url($api.'/eventos/'.$slug)

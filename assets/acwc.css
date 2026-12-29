@@ -66,6 +66,9 @@
 .acwc-booking__summary dd { margin: 0; font-weight: 600; text-align: right; }
 .acwc-booking__total { padding-top: 8px; border-top: 1px solid rgba(127, 127, 127, 0.25); }
 .acwc-booking .acwc-register { margin: 0; }
+.acwc-booking__done { display: grid; gap: 14px; }
+.acwc-booking__done > * { margin: 0; }
+.acwc-booking__done > .acwc-booking__summary { max-width: 460px; }
 .acwc-booking .acwc-button[disabled] { cursor: not-allowed; }
 .acwc-booking__live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 760px) {
@@ -75,3 +78,56 @@
 
 @media (max-width: 900px) { .acwc-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .acwc-attendee, .acwc-cards { grid-template-columns: 1fr; } }
+
+/* Lo oculto queda oculto aunque su clase le ponga display. */
+.acwc-form [hidden], .acwc-auth [hidden], .acwc-action [hidden] { display: none !important; }
+.acwc-form textarea { width: 100%; padding: 9px 10px; border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 8px; font: inherit; box-sizing: border-box; }
+.acwc-pre { white-space: pre-line; }
+
+/* Ventana de reserva, de un plan o de ingreso. */
+.acwc-dialog { width: min(980px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; border: 0; border-radius: 16px; background: #fff; color: #1a1a1a; overflow: auto; overscroll-behavior: contain; }
+.acwc-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.acwc-dialog__head { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid rgba(127, 127, 127, 0.25); background: inherit; }
+.acwc-dialog__title { margin: 0; font-size: 1.25em; }
+.acwc-dialog__close { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; }
+.acwc-dialog__close::before { content: '×'; font-size: 1.8em; line-height: 1; }
+.acwc-dialog__body { padding: 20px; }
+.acwc-dialog__body > .acwc-booking, .acwc-dialog__body .acwc-register { margin: 0; }
+.acwc-dialog-open { overflow: hidden; }
+.acwc-purchase { display: grid; gap: 24px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+
+/* Ingreso y alta. */
+.acwc-auth { display: grid; gap: 12px; }
+.acwc-auth__switch { margin: 0; }
+.acwc-choices { min-width: 0; margin: 0; padding: 0; border: 0; }
+.acwc-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.acwc-chip { position: relative; cursor: pointer; }
+.acwc-chip input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.acwc-chip span { display: block; padding: 8px 14px; border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 999px; }
+.acwc-chip input:checked + span { border-color: var(--acwc-accent, #5b4bdb); background: var(--acwc-accent, #5b4bdb); color: #fff; }
+.acwc-chip input:focus-visible + span { outline: 2px solid var(--acwc-accent, #5b4bdb); outline-offset: 2px; }
+.acwc-form__section { margin: 10px 0 0; }
+
+/* Mi cuenta ([quorker_mi_cuenta]). */
+.acwc-account { margin: 1.5em 0; }
+.acwc-account__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.acwc-account__hello { margin: 0; }
+.acwc-account__tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 16px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.25); }
+.acwc-account__tab { flex: none; padding: 10px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: inherit; font: inherit; cursor: pointer; }
+.acwc-account__tab[aria-selected=true] { border-bottom-color: var(--acwc-accent, #5b4bdb); font-weight: 600; }
+.acwc-account__panel { display: grid; gap: 20px; }
+.acwc-account__block { display: grid; gap: 12px; }
+.acwc-account__block > h3, .acwc-account__block p { margin: 0; }
+.acwc-account__block > .acwc-booking__summary { max-width: 460px; }
+.acwc-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.acwc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 14px; border: 1px solid rgba(127, 127, 127, 0.25); border-radius: 10px; }
+.acwc-item > div:first-child { display: grid; gap: 2px; }
+.acwc-item > .acwc-actions { grid-column: 1 / -1; }
+.acwc-badge { padding: 4px 10px; border-radius: 999px; background: rgba(127, 127, 127, 0.15); font-size: 0.85em; }
+.acwc-confirm, .acwc-action { display: inline-flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.acwc-button--danger, .acwc-button--danger:hover { background: #b42335; }
+.acwc-tickets { display: flex; flex-wrap: wrap; gap: 16px; margin: 16px 0; }
+.acwc-ticket { margin: 0; padding: 14px; border: 1px solid rgba(127, 127, 127, 0.25); border-radius: 12px; background: #fff; color: #1a1a1a; text-align: center; }
+.acwc-ticket img { display: block; width: 220px; max-width: 100%; height: auto; margin: 0 auto 8px; }
+.acwc-ticket figcaption { display: grid; gap: 2px; }
+@media (max-width: 760px) { .acwc-purchase { grid-template-columns: minmax(0, 1fr); } .acwc-dialog__body { padding: 16px; } }
