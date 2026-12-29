@@ -3,8 +3,8 @@
 /**
  * Plugin Name:       Quorker Conector
  * Plugin URI:        https://github.com/aurelmediadev/quorker-connector
- * Description:       Publica en este sitio los espacios, los planes y los eventos del coworking cargados en Quorker (una página por espacio y por evento, con campos para Elementor y JetEngine), con botones para reservar y el formulario de inscripción a eventos.
- * Version:           0.3.1
+ * Description:       Publica en este sitio los espacios, los planes y los eventos del coworking cargados en Quorker (una página por espacio y por evento, con campos para Elementor y JetEngine), con un calendario para reservar y pagar en el sitio y el formulario de inscripción a eventos.
+ * Version:           0.4.0
  * Requires at least: 6.4
  * Requires PHP:      8.0
  * Author:            Quorker
@@ -23,7 +23,7 @@
  */
 defined('ABSPATH') || exit;
 
-define('ACWC_VERSION', '0.3.1');
+define('ACWC_VERSION', '0.4.0');
 define('ACWC_FILE', __FILE__);
 define('ACWC_DIR', plugin_dir_path(__FILE__));
 define('ACWC_URL', plugin_dir_url(__FILE__));
@@ -38,6 +38,7 @@ require_once ACWC_DIR.'includes/class-acwc-plans.php';
 require_once ACWC_DIR.'includes/class-acwc-sync.php';
 require_once ACWC_DIR.'includes/class-acwc-webhook.php';
 require_once ACWC_DIR.'includes/class-acwc-shortcodes.php';
+require_once ACWC_DIR.'includes/class-acwc-booking.php';
 require_once ACWC_DIR.'includes/class-acwc-updater.php';
 
 add_action('plugins_loaded', static function (): void {
@@ -47,6 +48,7 @@ add_action('plugins_loaded', static function (): void {
     ACWC_Sync::boot();
     ACWC_Webhook::boot();
     ACWC_Shortcodes::boot();
+    ACWC_Booking::boot();
     ACWC_Updater::boot();
 });
 

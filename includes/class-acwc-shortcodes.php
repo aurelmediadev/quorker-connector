@@ -10,6 +10,7 @@ defined('ABSPATH') || exit;
  * - [quorker_reservar espacio="identificador" texto="Reservar"]: el botón de reservar. En la página
  *   de un espacio no hace falta el atributo.
  *   Si el espacio se reserva "solo consultando", dice "Consultar" y lleva al WhatsApp del coworking.
+ * - [quorker_reserva]: el calendario para reservar y pagar en el sitio (ACWC_Booking).
  * - [quorker_planes packs="si"]: los planes de membresía (y los packs de horas).
  * - [quorker_evento_inscripcion evento="identificador"]: el formulario de inscripción. En la página de
  *   un evento no hace falta el atributo. Lee las entradas en vivo de Quorker y manda la inscripción
@@ -102,7 +103,7 @@ final class ACWC_Shortcodes
             return '';
         }
         $inquiry = get_post_meta($postId, 'acw_booking_mode', true) === 'inquiry';
-        $external = $inquiry ? ! str_starts_with($action['url'], 'mailto:') : ACWC_Settings::get()['book_mode'] !== 'url';
+        $external = $inquiry ? ! str_starts_with($action['url'], 'mailto:') : in_array(ACWC_Settings::get()['book_mode'], ['portal', 'whatsapp'], true);
         // El texto propio es para reservar: en un espacio "solo consultando" siempre dice "Consultar".
         $text = $label !== '' && ! $inquiry ? $label : $action['label'];
 
@@ -120,7 +121,7 @@ final class ACWC_Shortcodes
      */
     public static function space_content(string $content): string
     {
-        if (! is_singular(ACWC_Spaces::POST_TYPE) || ! in_the_loop() || ! is_main_query() || ! ACWC_Settings::get()['auto_content'] || has_shortcode($content, 'quorker_reservar')) {
+        if (! is_singular(ACWC_Spaces::POST_TYPE) || ! in_the_loop() || ! is_main_query() || ! ACWC_Settings::get()['auto_content'] || has_shortcode($content, 'quorker_reservar') || has_shortcode($content, 'quorker_reserva')) {
             return $content;
         }
         wp_enqueue_style('acwc');

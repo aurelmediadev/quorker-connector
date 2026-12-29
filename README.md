@@ -18,6 +18,7 @@ Plugin de WordPress que publica en el sitio de un coworking lo que carga en [Quo
 | Shortcode | Qué muestra |
 | --- | --- |
 | `[quorker_espacios categoria="salas" cantidad="12" columnas="3"]` | Tarjetas de los espacios |
+| `[quorker_reserva]` | El calendario para reservar y pagar en el sitio, sin cuenta. Atributos: `espacio`, `categoria`, `selector="no"`, `pasos="1"` (solo el calendario; sigue en la página Reservar) y `pagina="/reservar/"` |
 | `[quorker_reservar espacio="sala-norte" texto="Reservar"]` | El botón de reservar (en la página del espacio no hace falta `espacio`) |
 | `[quorker_planes packs="si" columnas="3"]` | Los planes y los packs de horas |
 | `[quorker_eventos cantidad="6"]` | Los próximos eventos |

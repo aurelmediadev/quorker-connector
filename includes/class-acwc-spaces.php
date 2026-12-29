@@ -165,7 +165,7 @@ final class ACWC_Spaces
     {
         $meta = static fn (string $key): string => (string) get_post_meta($postId, $key, true);
 
-        return ACWC_Settings::space_action((string) get_post_field('post_title', $postId, 'raw'), $meta('acw_booking_mode'), $meta('acw_portal_url'), $meta('acw_inquiry_url'));
+        return ACWC_Settings::space_action((string) get_post_field('post_title', $postId, 'raw'), $meta('acw_booking_mode'), $meta('acw_portal_url'), $meta('acw_inquiry_url'), $meta('acw_space_slug'));
     }
 
     /**

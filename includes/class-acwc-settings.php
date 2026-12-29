@@ -9,6 +9,8 @@ defined('ABSPATH') || exit;
  * - portal (por defecto): al portal de clientes de Quorker, con el espacio ya elegido (el cliente
  *   entra con su cuenta);
  * - whatsapp: a un chat de WhatsApp con el mensaje armado ({espacio} o {plan} se reemplazan);
+ * - sitio: a la página de este sitio con el calendario de reserva ([quorker_reserva]); los planes
+ *   siguen yendo al portal;
  * - url: a otra dirección (un formulario de contacto, por ejemplo).
  *
  * Muestra el estado de la última sincronización y permite sincronizar a mano.
@@ -32,7 +34,17 @@ final class ACWC_Settings
         'custom_url' => '',
         'book_label' => 'Reservar',
         'plan_label' => 'Quiero este plan',
+        // El calendario [quorker_reserva].
+        'site_booking' => true,
+        'booking_page' => 0,
+        'policy_page' => 0,
+        'continue_label' => 'Continuar',
+        'pay_label' => 'Pagar con Mercado Pago',
+        'no_slots_text' => 'Para esta duración no hay horarios este día.',
+        'price_note' => '',
     ];
+
+    private const MODES = ['portal', 'sitio', 'whatsapp', 'url'];
 
     public static function boot(): void
     {
@@ -51,7 +63,7 @@ final class ACWC_Settings
     }
 
     /**
-     * @return array{api_url: string, key: string, events_slug: string, spaces_slug: string, auto_content: bool, book_mode: string, whatsapp: string, book_message: string, plan_message: string, custom_url: string, book_label: string, plan_label: string}
+     * @return array{api_url: string, key: string, events_slug: string, spaces_slug: string, auto_content: bool, book_mode: string, whatsapp: string, book_message: string, plan_message: string, custom_url: string, book_label: string, plan_label: string, site_booking: bool, booking_page: int, policy_page: int, continue_label: string, pay_label: string, no_slots_text: string, price_note: string}
      */
     public static function get(): array
     {
@@ -61,8 +73,11 @@ final class ACWC_Settings
         $s['events_slug'] = (string) $s['events_slug'] ?: 'eventos';
         $s['spaces_slug'] = (string) $s['spaces_slug'] ?: 'espacios';
         $s['auto_content'] = (bool) $s['auto_content'];
-        $s['book_mode'] = in_array($s['book_mode'], ['portal', 'whatsapp', 'url'], true) ? $s['book_mode'] : 'portal';
-        foreach (['book_label', 'plan_label', 'book_message', 'plan_message'] as $text) {
+        $s['site_booking'] = (bool) $s['site_booking'];
+        $s['booking_page'] = (int) $s['booking_page'];
+        $s['policy_page'] = (int) $s['policy_page'];
+        $s['book_mode'] = in_array($s['book_mode'], self::MODES, true) ? $s['book_mode'] : 'portal';
+        foreach (['book_label', 'plan_label', 'book_message', 'plan_message', 'continue_label', 'pay_label', 'no_slots_text'] as $text) {
             $s[$text] = (string) $s[$text] ?: self::DEFAULTS[$text];
         }
 
@@ -70,8 +85,13 @@ final class ACWC_Settings
     }
 
     /** A dónde lleva "Reservar" un espacio según los ajustes. */
-    public static function book_url(string $space, string $portalUrl): string
+    public static function book_url(string $space, string $portalUrl, string $slug = ''): string
     {
+        $s = self::get();
+        if ($s['book_mode'] === 'sitio' && $s['site_booking'] && ($page = ACWC_Booking::page_url()) !== '') {
+            return $slug === '' ? $page : add_query_arg('espacio', $slug, $page);
+        }
+
         return self::target(str_replace('{espacio}', $space, self::get()['book_message']), $portalUrl);
     }
 
@@ -81,11 +101,11 @@ final class ACWC_Settings
      *
      * @return array{url: string, label: string}
      */
-    public static function space_action(string $space, string $mode, string $portalUrl, string $inquiryUrl): array
+    public static function space_action(string $space, string $mode, string $portalUrl, string $inquiryUrl, string $slug = ''): array
     {
         $s = self::get();
         if ($mode !== 'inquiry') {
-            return ['url' => self::book_url($space, $portalUrl), 'label' => $s['book_label']];
+            return ['url' => self::book_url($space, $portalUrl, $slug), 'label' => $s['book_label']];
         }
         if ($inquiryUrl === '' && $s['whatsapp'] !== '') {
             $inquiryUrl = 'https://wa.me/'.$s['whatsapp'].'?text='.rawurlencode('Hola, quiero consultar por la reserva de '.$space.'.');
@@ -139,7 +159,7 @@ final class ACWC_Settings
                     'events_slug' => $events,
                     'spaces_slug' => $spaces,
                     'auto_content' => ! empty($input['auto_content']),
-                    'book_mode' => in_array($input['book_mode'] ?? '', ['portal', 'whatsapp', 'url'], true) ? $input['book_mode'] : 'portal',
+                    'book_mode' => in_array($input['book_mode'] ?? '', self::MODES, true) ? $input['book_mode'] : 'portal',
                     // Solo números, con el código de país (5491155550000).
                     'whatsapp' => preg_replace('/\D+/', '', (string) ($input['whatsapp'] ?? '')),
                     'book_message' => $text('book_message'),
@@ -147,6 +167,13 @@ final class ACWC_Settings
                     'custom_url' => esc_url_raw(trim((string) ($input['custom_url'] ?? ''))),
                     'book_label' => $text('book_label'),
                     'plan_label' => $text('plan_label'),
+                    'site_booking' => ! empty($input['site_booking']),
+                    'booking_page' => absint($input['booking_page'] ?? 0),
+                    'policy_page' => absint($input['policy_page'] ?? 0),
+                    'continue_label' => $text('continue_label'),
+                    'pay_label' => $text('pay_label'),
+                    'no_slots_text' => $text('no_slots_text'),
+                    'price_note' => $text('price_note'),
                 ];
             },
         ]);
@@ -213,6 +240,7 @@ final class ACWC_Settings
                         <td>
                             <fieldset>
                                 <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="portal" <?php checked($s['book_mode'], 'portal'); ?>> El portal de clientes de Quorker (reservan y pagan con su cuenta)</label><br>
+                                <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="sitio" <?php checked($s['book_mode'], 'sitio'); ?>> En el sitio: la página Reservar, con el espacio elegido (los planes van al portal)</label><br>
                                 <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="whatsapp" <?php checked($s['book_mode'], 'whatsapp'); ?>> Un chat de WhatsApp con el mensaje armado</label><br>
                                 <label><input type="radio" name="<?php echo $name('book_mode'); ?>" value="url" <?php checked($s['book_mode'], 'url'); ?>> Otra dirección</label>
                             </fieldset>
@@ -244,6 +272,29 @@ final class ACWC_Settings
                             <label style="margin-left: 12px">Planes <input type="text" name="<?php echo $name('plan_label'); ?>" value="<?php echo esc_attr($s['plan_label']); ?>"></label>
                         </td>
                     </tr>
+                </table>
+
+                <h2>Reservar en el sitio</h2>
+                <table class="form-table" role="presentation">
+                    <tr>
+                        <th scope="row">Activar</th>
+                        <td>
+                            <label><input type="checkbox" name="<?php echo $name('site_booking'); ?>" value="1" <?php checked($s['site_booking']); ?>> El calendario <code>[quorker_reserva]</code> toma reservas y pagos sin cuenta</label>
+                            <p class="description">Apagado, en su lugar aparece el botón Reservar. En Quorker tienen que estar cargada la dirección de este sitio y, para cobrar, Mercado Pago conectado.</p>
+                        </td>
+                    </tr>
+                    <?php foreach (['booking_page' => ['Página Reservar', 'La que tiene [quorker_reserva] con todos los pasos.'], 'policy_page' => ['Política de reservas', 'La que se acepta antes de pagar.']] as $key => [$label, $help]) { ?>
+                    <tr>
+                        <th scope="row"><label for="acwc-<?php echo esc_attr($key); ?>"><?php echo esc_html($label); ?></label></th>
+                        <td><?php wp_dropdown_pages(['name' => self::OPTION.'['.$key.']', 'id' => 'acwc-'.$key, 'selected' => (int) $s[$key], 'show_option_none' => '— Elegir —', 'option_none_value' => '0']); ?><p class="description"><?php echo esc_html($help); ?></p></td>
+                    </tr>
+                    <?php } ?>
+                    <?php foreach (['continue_label' => ['Botón para continuar', ''], 'pay_label' => ['Botón de pago', ''], 'no_slots_text' => ['Aviso sin horarios', 'Después del aviso va el link para escribirles.'], 'price_note' => ['Aclaración del precio', 'Se agrega al lado de cada valor, por ejemplo "+ IVA". Se cobra el precio cargado en Quorker, sin sumarle nada.']] as $key => [$label, $help]) { ?>
+                    <tr>
+                        <th scope="row"><label for="acwc-<?php echo esc_attr($key); ?>"><?php echo esc_html($label); ?></label></th>
+                        <td><input id="acwc-<?php echo esc_attr($key); ?>" class="regular-text" type="text" name="<?php echo $name($key); ?>" value="<?php echo esc_attr($s[$key]); ?>"><?php echo $help === '' ? '' : '<p class="description">'.esc_html($help).'</p>'; ?></td>
+                    </tr>
+                    <?php } ?>
                 </table>
                 <?php submit_button('Guardar'); ?>
             </form>
