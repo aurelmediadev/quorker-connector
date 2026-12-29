@@ -9,7 +9,8 @@ defined('ABSPATH') || exit;
  *
  *   acw_space_id, acw_space_slug, acw_category, acw_capacity, acw_capacity_label, acw_location,
  *   acw_address, acw_price_label, acw_hourly_price, acw_monthly_rental, acw_rates_table,
- *   acw_amenities, acw_amenities_list, acw_gallery (ids de adjuntos), acw_book_url, acw_portal_url
+ *   acw_amenities, acw_amenities_list, acw_gallery (ids de adjuntos), acw_book_url, acw_book_label,
+ *   acw_booking_mode (online | inquiry: solo consultando), acw_portal_url, acw_inquiry_url
  *
  * Al sincronizar: los espacios que vienen de la API se crean o actualizan; los que ya no vienen
  * (se archivaron o se les apagó la página pública) pasan a borrador.
@@ -147,10 +148,24 @@ final class ACWC_Spaces
         foreach (self::meta($space) as $key => $value) {
             update_post_meta($postId, $key, $value);
         }
-        update_post_meta($postId, 'acw_book_url', ACWC_Settings::book_url((string) $space['name'], (string) ($space['book_url'] ?? '')));
+        $action = self::action($postId);
+        update_post_meta($postId, 'acw_book_url', $action['url']);
+        update_post_meta($postId, 'acw_book_label', $action['url'] === '' ? '' : $action['label']);
         ACWC_Media::gallery($postId, array_values(array_filter((array) ($space['images'] ?? []), 'is_string')));
 
         return $postId;
+    }
+
+    /**
+     * A dónde lleva el botón de un espacio y qué dice.
+     *
+     * @return array{url: string, label: string}
+     */
+    public static function action(int $postId): array
+    {
+        $meta = static fn (string $key): string => (string) get_post_meta($postId, $key, true);
+
+        return ACWC_Settings::space_action((string) get_post_field('post_title', $postId, 'raw'), $meta('acw_booking_mode'), $meta('acw_portal_url'), $meta('acw_inquiry_url'));
     }
 
     /**
@@ -180,6 +195,8 @@ final class ACWC_Spaces
             'acw_amenities' => implode(', ', array_map('sanitize_text_field', $amenities)),
             'acw_amenities_list' => $amenities === [] ? '' : '<ul class="acwc-amenities">'.implode('', array_map(static fn (string $a): string => '<li>'.esc_html($a).'</li>', $amenities)).'</ul>',
             'acw_portal_url' => esc_url_raw((string) ($space['book_url'] ?? '')),
+            'acw_booking_mode' => ($space['booking_mode'] ?? '') === 'inquiry' ? 'inquiry' : 'online',
+            'acw_inquiry_url' => esc_url_raw((string) ($space['inquiry_url'] ?? '')),
         ];
     }
 

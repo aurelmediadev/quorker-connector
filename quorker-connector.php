@@ -4,7 +4,7 @@
  * Plugin Name:       Quorker Conector
  * Plugin URI:        https://github.com/aurelmediadev/quorker-connector
  * Description:       Publica en este sitio los espacios, los planes y los eventos del coworking cargados en Quorker (una página por espacio y por evento, con campos para Elementor y JetEngine), con botones para reservar y el formulario de inscripción a eventos.
- * Version:           0.3.0
+ * Version:           0.3.1
  * Requires at least: 6.4
  * Requires PHP:      8.0
  * Author:            Quorker
@@ -23,7 +23,7 @@
  */
 defined('ABSPATH') || exit;
 
-define('ACWC_VERSION', '0.3.0');
+define('ACWC_VERSION', '0.3.1');
 define('ACWC_FILE', __FILE__);
 define('ACWC_DIR', plugin_dir_path(__FILE__));
 define('ACWC_URL', plugin_dir_url(__FILE__));

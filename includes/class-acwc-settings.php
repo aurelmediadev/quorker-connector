@@ -75,6 +75,25 @@ final class ACWC_Settings
         return self::target(str_replace('{espacio}', $space, self::get()['book_message']), $portalUrl);
     }
 
+    /**
+     * El botón de un espacio. Si se reserva "solo consultando", lleva al contacto que manda Quorker
+     * (o al WhatsApp de estos ajustes) y dice "Consultar"; sin ningún contacto, no hay botón.
+     *
+     * @return array{url: string, label: string}
+     */
+    public static function space_action(string $space, string $mode, string $portalUrl, string $inquiryUrl): array
+    {
+        $s = self::get();
+        if ($mode !== 'inquiry') {
+            return ['url' => self::book_url($space, $portalUrl), 'label' => $s['book_label']];
+        }
+        if ($inquiryUrl === '' && $s['whatsapp'] !== '') {
+            $inquiryUrl = 'https://wa.me/'.$s['whatsapp'].'?text='.rawurlencode('Hola, quiero consultar por la reserva de '.$space.'.');
+        }
+
+        return ['url' => $inquiryUrl, 'label' => str_starts_with($inquiryUrl, 'https://wa.me/') ? 'Consultar por WhatsApp' : 'Consultar'];
+    }
+
     /** A dónde lleva "Quiero este plan". */
     public static function plan_url(string $plan, string $portalUrl): string
     {

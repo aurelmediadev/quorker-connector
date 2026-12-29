@@ -9,6 +9,7 @@ defined('ABSPATH') || exit;
  *   link a su página y el botón de reservar.
  * - [quorker_reservar espacio="identificador" texto="Reservar"]: el botón de reservar. En la página
  *   de un espacio no hace falta el atributo.
+ *   Si el espacio se reserva "solo consultando", dice "Consultar" y lleva al WhatsApp del coworking.
  * - [quorker_planes packs="si"]: los planes de membresía (y los packs de horas).
  * - [quorker_evento_inscripcion evento="identificador"]: el formulario de inscripción. En la página de
  *   un evento no hace falta el atributo. Lee las entradas en vivo de Quorker y manda la inscripción
@@ -96,15 +97,20 @@ final class ACWC_Shortcodes
 
     private static function space_button(int $postId, string $label = ''): string
     {
-        $settings = ACWC_Settings::get();
-        $url = ACWC_Settings::book_url((string) get_post_field('post_title', $postId, 'raw'), (string) get_post_meta($postId, 'acw_portal_url', true));
-        $external = $settings['book_mode'] !== 'url';
+        $action = ACWC_Spaces::action($postId);
+        if ($action['url'] === '') {
+            return '';
+        }
+        $inquiry = get_post_meta($postId, 'acw_booking_mode', true) === 'inquiry';
+        $external = $inquiry ? ! str_starts_with($action['url'], 'mailto:') : ACWC_Settings::get()['book_mode'] !== 'url';
+        // El texto propio es para reservar: en un espacio "solo consultando" siempre dice "Consultar".
+        $text = $label !== '' && ! $inquiry ? $label : $action['label'];
 
         return sprintf(
             '<a class="acwc-button" href="%s"%s>%s</a>',
-            esc_url($url),
+            esc_url($action['url']),
             $external ? ' target="_blank" rel="noopener"' : '',
-            esc_html($label !== '' ? $label : $settings['book_label'])
+            esc_html($text)
         );
     }
 
