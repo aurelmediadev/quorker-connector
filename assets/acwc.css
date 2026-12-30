@@ -131,3 +131,9 @@
 .acwc-ticket img { display: block; width: 220px; max-width: 100%; height: auto; margin: 0 auto 8px; }
 .acwc-ticket figcaption { display: grid; gap: 2px; }
 @media (max-width: 760px) { .acwc-purchase { grid-template-columns: minmax(0, 1fr); } .acwc-dialog__body { padding: 16px; } }
+.acwc-coupon { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: end; }
+.acwc-coupon input { text-transform: uppercase; }
+.acwc-coupon__apply { padding: 9px 16px; border: 1px solid var(--acwc-accent, #111827); border-radius: 8px; background: transparent; color: var(--acwc-accent, #111827); font: inherit; cursor: pointer; }
+.acwc-coupon__apply:disabled { opacity: 0.5; cursor: default; }
+.acwc-coupon p { grid-column: 1 / -1; margin: 0; }
+.acwc-coupon p:empty { display: none; }

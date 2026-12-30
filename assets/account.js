@@ -15,7 +15,11 @@
   var field = Q.field;
   var rows = Q.rows;
 
-  function price(cents) { return Q.money(cents) + (Q.cfg.note ? ' ' + Q.cfg.note : ''); }
+  /** Con la aclaración del IVA que configura el coworking en Quorker (o la escrita en los ajustes del plugin). */
+  function price(cents, item) {
+    var note = (item && item.price_suffix) || Q.cfg.note;
+    return Q.money(cents) + (note ? ' ' + note : '');
+  }
   function muted(text) { return el('p', { class: 'acwc-muted', text: text }); }
   function list(items) { return el('ul', { class: 'acwc-list' }, items); }
   function lines(texts) { return texts.length ? el('ul', { class: 'acwc-plan__list' }, texts.map(function (t) { return el('li', { text: t }); })) : null; }
@@ -54,7 +58,7 @@
         lines((plan.included_minutes > 0 ? [Q.duration(plan.included_minutes) + ' para reservar'] : []).concat(plan.inclusions || [])),
         rows([
           plan.trial_days > 0 ? ['De prueba', plan.trial_days + ' días'] : null,
-          ['Precio', price(plan.price_cents) + ' ' + interval(plan), 'acwc-booking__total'],
+          ['Precio', price(plan.price_cents, plan) + ' ' + interval(plan), 'acwc-booking__total'],
         ]),
       ])])]);
 
@@ -85,7 +89,7 @@
           return pay('client/portal/membership/subscribe', { plan_id: plan.id, coupon: coupon.value.trim() || null }, function () {
             Q.replace(main, [el('div', { class: 'acwc-form' }, [
               el('h3', { text: '¡Listo! Ya tenés tu plan' }),
-              el('p', { role: 'status', text: 'Podés empezar a reservar con tus horas.' }),
+              el('p', { role: 'status', text: (plan.kind === 'mail' ? 'Te vamos a asignar tu locker y a avisar cuando llegue algo.' : 'Podés empezar a reservar con tus horas.') }),
               el('div', { class: 'acwc-actions' }, [button('acwc-button', 'Reservar', function () { Q.book(); }), el('a', { class: 'acwc-link', href: '#acwc-ingresar', text: 'Ver mi cuenta' })]),
             ])]);
             Q.sessionChanged();
@@ -180,7 +184,7 @@
   // --- Mi cuenta -------------------------------------------------------------------------
 
   // Los mails de Quorker terminan en #bookings, #plan…: abren esa pestaña.
-  var SECTIONS = { bookings: 'reservas', plan: 'membresia', hours: 'membresia', payments: 'pagos', events: 'entradas', profile: 'datos' };
+  var SECTIONS = { bookings: 'reservas', plan: 'membresia', hours: 'membresia', payments: 'pagos', events: 'entradas', mail: 'correspondencia', profile: 'datos' };
 
   Q.account = function (root) {
     var tab = SECTIONS[window.location.hash.slice(1)] || 'resumen';
@@ -220,7 +224,8 @@
     var tabs = {
       resumen: ['Resumen', summary],
       reservas: ['Reservas', bookings],
-      membresia: ['Membresía', membership],
+      membresia: ['Membresía', function () { return membership(); }],
+      correspondencia: ['Correspondencia', mail],
       entradas: ['Entradas', events],
       pagos: ['Pagos', payments],
       credito: ['Crédito a favor', credits],
@@ -228,7 +233,7 @@
     };
 
     function paint() {
-      var keys = Object.keys(tabs).filter(function (k) { return k !== 'entradas' || !me.modules || me.modules.events !== false; });
+      var keys = Object.keys(tabs).filter(function (k) { return k === 'correspondencia' ? !!me.mail : k !== 'entradas' || !me.modules || me.modules.events !== false; });
       if (keys.indexOf(tab) === -1) tab = 'resumen';
       panel = el('div', { class: 'acwc-account__panel', role: 'tabpanel', id: 'acwc-panel', tabindex: '-1' });
       var nav = el('div', { class: 'acwc-account__tabs', role: 'tablist', 'aria-label': 'Secciones de mi cuenta' }, keys.map(function (k) {
@@ -288,7 +293,9 @@
     function summary() {
       var ms = me.membership;
       var next = me.upcoming.slice(0, 3);
+      var waiting = me.mail ? me.mail.items.filter(function (i) { return !i.delivered_at; }).length : 0;
       return [
+        waiting ? el('div', { class: 'acwc-notice' }, [el('p', { text: 'Tenés correspondencia para retirar (' + waiting + ').' }), button('acwc-link', 'Ver', function () { go('correspondencia'); })]) : null,
         block('Próximas reservas', next.length ? [list(next.map(bookingItem)), button('acwc-link', 'Ver todas', function () { go('reservas'); })] : [muted('No tenés reservas por venir.')]),
         ms ? block('Tu membresía', [rows([
           ['Plan', ms.plan_name], ['Estado', ms.status_label], ['Horas que te quedan', hoursLeft(ms)],
@@ -349,17 +356,36 @@
     function planCard(p, footer) {
       return el('article', { class: 'acwc-card acwc-plan' }, [el('div', { class: 'acwc-card__body' }, [
         el('h3', { class: 'acwc-card__title', text: p.name }),
-        el('p', { class: 'acwc-plan__price' }, [el('strong', { text: price(p.price_cents) }), el('span', { class: 'acwc-muted', text: ' ' + interval(p) })]),
+        el('p', { class: 'acwc-plan__price' }, [el('strong', { text: price(p.price_cents, p) }), el('span', { class: 'acwc-muted', text: ' ' + interval(p) })]),
         p.description ? el('p', { text: p.description }) : null,
         lines(planLines(p)), footer,
       ])]);
     }
 
-    function membership() {
-      var ms = me.membership;
+    /** Su domicilio de correspondencia: el locker, lo que llegó y su plan (una membresía aparte). */
+    function mail() {
+      var box = me.mail;
+      function item(i) { return i.kind_label + (i.sender ? ' de ' + i.sender : ''); }
+      var waiting = box.items.filter(function (i) { return !i.delivered_at; });
+      var delivered = box.items.filter(function (i) { return i.delivered_at; });
+      return [block('Para retirar', [
+        box.locker ? el('p', { text: 'Tu locker es el ' + box.locker.code + ', en ' + [box.locker.location, box.locker.address].filter(Boolean).join(', ') + '.' }) : null,
+        waiting.length ? list(waiting.map(function (i) {
+          return el('li', { class: 'acwc-item' }, [el('div', {}, [el('strong', { text: item(i) }), el('span', { class: 'acwc-muted', text: 'Llegó el ' + Q.day(i.received_at) })])]);
+        })) : muted('No tenés nada para retirar. Cuando llegue algo, te avisamos por email.'),
+        delivered.length ? el('details', {}, [el('summary', { text: 'Lo que ya retiraste' }), lines(delivered.map(function (i) { return item(i) + ' · ' + Q.day(i.delivered_at); }))]) : null,
+      ])].concat(membership('mail'));
+    }
+
+    /** Sin line, la membresía; con 'mail', el domicilio de correspondencia (los mismos pedidos). */
+    function membership(line) {
+      var ms = line ? me.mail : me.membership;
+      var extra = line ? { line: line } : {};
+      function body(data) { return Object.assign({}, data, extra); }
+      var plans = catalog.plans.filter(function (p) { return ms ? (p.kind === 'mail') === !!line : p.kind !== 'mail' || !me.mail; });
       if (!ms) {
-        if (!catalog.plans.length) return [muted('Consultá en el coworking por los planes disponibles.')];
-        return [block('Elegí tu plan', [el('div', { class: 'acwc-cards' }, catalog.plans.map(function (p) {
+        if (!plans.length) return [muted('Consultá en el coworking por los planes disponibles.')];
+        return [block('Elegí tu plan', [el('div', { class: 'acwc-cards' }, plans.map(function (p) {
           return planCard(p, el('div', { class: 'acwc-actions' }, [button('acwc-button', Q.cfg.planLabel, function () { Q.plan(p.id); })]));
         }))])];
       }
@@ -368,7 +394,7 @@
       var usable = ['active', 'past_due'].indexOf(ms.status) !== -1;
       var out = [block('Tu plan', [
         rows([
-          ['Plan', ms.plan_name], ['Estado', ms.status_label], ['Horas que te quedan', hoursLeft(ms)],
+          ['Plan', ms.plan_name], ['Estado', ms.status_label], !line || ms.included_minutes ? ['Horas que te quedan', hoursLeft(ms)] : null,
           ms.period_ends_at ? ['Período hasta', Q.lastDay(ms.period_ends_at)] : null,
           ms.paused_until ? ['En pausa hasta', Q.day(ms.paused_until)] : null,
           ms.next_plan_name ? ['Próximo plan', ms.next_plan_name] : null,
@@ -376,12 +402,12 @@
         lines((ms.inclusions || []).map(function (i) { return i.text; })),
         pending && pending.amount_cents > 0 ? el('div', { class: 'acwc-notice' }, [
           el('p', { text: 'Tenés un período por pagar: ' + price(pending.amount_cents) + '.' }),
-          catalog.can_pay_online ? action('acwc-button', Q.cfg.pay, function () { return pay('client/portal/membership/periods/' + pending.id + '/pay', {}, function () { return done('El período ya está pago.'); }); }) : muted('Pagalo en el coworking.'),
+          catalog.can_pay_online ? action('acwc-button', Q.cfg.pay, function () { return pay('client/portal/membership/periods/' + pending.id + '/pay', extra, function () { return done('El período ya está pago.'); }); }) : muted('Pagalo en el coworking.'),
         ]) : null,
       ].concat((ms.installments || []).map(function (i) {
         return el('div', { class: 'acwc-notice' }, [
           el('p', { text: 'Cuota ' + i.seq + ': ' + price(i.amount_cents) + (i.overdue ? ' (vencida)' : ', vence el ' + Q.format(i.due_on.slice(0, 10), { day: 'numeric', month: 'long' })) }),
-          catalog.can_pay_online ? action('acwc-button', 'Pagar la cuota', function () { return pay('client/portal/membership/installments/' + i.id + '/pay', {}, function () { return done('La cuota ya está paga.'); }); }) : null,
+          catalog.can_pay_online ? action('acwc-button', 'Pagar la cuota', function () { return pay('client/portal/membership/installments/' + i.id + '/pay', extra, function () { return done('La cuota ya está paga.'); }); }) : null,
         ]);
       })))];
 
@@ -389,52 +415,52 @@
         out.push(block('Débito automático', auto.status === 'authorized' ? [
           el('p', { text: 'Tu plan se paga solo con tu tarjeta' + (auto.next_payment_at ? '. Próximo cobro: ' + Q.day(auto.next_payment_at) : '') + '.' }),
           Q.confirmButton('Desactivar', 'Vas a pagar cada período a mano. ¿Desactivar?', 'Sí, desactivar', function () {
-            return Q.request('client/portal/membership/auto-renewal', { method: 'DELETE' }).then(function () { return done('Desactivamos el débito automático.'); });
+            return Q.request('client/portal/membership/auto-renewal' + (line ? '?line=mail' : ''), { method: 'DELETE' }).then(function () { return done('Desactivamos el débito automático.'); });
           }),
         ] : [
           muted('Cargá tu tarjeta en Mercado Pago y no te preocupes por renovar.'),
           action('acwc-link', 'Activar el débito automático', function () {
-            return Q.post('client/portal/membership/auto-renewal', { return_url: Q.here() }).then(function (r) { if (r.init_point) window.location.href = r.init_point; else return done('Listo.'); });
+            return Q.post('client/portal/membership/auto-renewal', body({ return_url: Q.here() })).then(function (r) { if (r.init_point) window.location.href = r.init_point; else return done('Listo.'); });
           }),
         ]));
       }
 
-      if (catalog.can_pay_online && catalog.packs_online && ms.status === 'active' && catalog.packs.length) {
+      if (!line && catalog.can_pay_online && catalog.packs_online && ms.status === 'active' && catalog.packs.length) {
         out.push(block('Sumá horas', [list(catalog.packs.map(function (p) {
-          return el('li', { class: 'acwc-item' }, [el('div', {}, [el('strong', { text: p.name }), el('span', { class: 'acwc-muted', text: Q.duration(p.minutes) + ' · ' + price(p.price_cents) })]),
+          return el('li', { class: 'acwc-item' }, [el('div', {}, [el('strong', { text: p.name }), el('span', { class: 'acwc-muted', text: Q.duration(p.minutes) + ' · ' + price(p.price_cents, p) })]),
             el('div', { class: 'acwc-actions' }, [action('acwc-button', 'Comprar', function () { return pay('client/portal/membership/packs', { pack_id: p.id }, function () { return done('Sumamos las horas a tu cuenta.'); }); })])]);
         }))]));
       }
 
-      var others = catalog.plans.filter(function (p) { return p.id !== ms.plan_id; });
+      var others = plans.filter(function (p) { return p.id !== ms.plan_id; });
       if (catalog.plan_change_online && usable && !ms.cancel_at_period_end && others.length) {
-        out.push(el('details', { class: 'acwc-account__block' }, [el('summary', { text: 'Cambiar de plan' }), el('div', { class: 'acwc-cards' }, others.map(function (p) { return planCard(p, change(p)); }))]));
+        out.push(el('details', { class: 'acwc-account__block' }, [el('summary', { text: 'Cambiar de plan' }), el('div', { class: 'acwc-cards' }, others.map(function (p) { return planCard(p, change(p, line)); }))]));
       }
 
-      out.push(el('details', { class: 'acwc-account__block' }, [el('summary', { text: 'Movimientos de tus horas' }), ledger()]));
+      if (!line) out.push(el('details', { class: 'acwc-account__block' }, [el('summary', { text: 'Movimientos de tus horas' }), ledger()]));
 
       if (ms.cancel_at_period_end) {
         out.push(block('', [el('p', { text: 'Tu membresía termina el ' + Q.lastDay(ms.period_ends_at) + ' y no se renueva.' }), action('acwc-link', 'Seguir con mi plan', function () {
-          return Q.post('client/portal/membership/undo-cancel').then(function () { return done('Listo: tu plan sigue como siempre.'); });
+          return Q.post('client/portal/membership/undo-cancel', extra).then(function () { return done('Listo: tu plan sigue como siempre.'); });
         })]));
       } else if (usable) {
         out.push(block('', [Q.confirmButton('Dar de baja mi plan', 'Lo usás hasta el ' + Q.lastDay(ms.period_ends_at) + ' y después no se renueva. ¿Dar de baja?', 'Sí, dar de baja', function () {
-          return Q.post('client/portal/membership/cancel').then(function () { return done('Registramos la baja. Podés usar tu plan hasta que termine el período.'); });
+          return Q.post('client/portal/membership/cancel', extra).then(function () { return done('Registramos la baja. Podés usar tu plan hasta que termine el período.'); });
         })]));
       }
       return out;
     }
 
     /** Primero cuánto sale y desde cuándo; después se confirma. */
-    function change(p) {
+    function change(p, line) {
       var box = el('div', { class: 'acwc-actions' });
       Q.replace(box, [action('acwc-button', 'Cambiar a este plan', function () {
-        return Q.request('client/portal/membership/plan-change?plan_id=' + p.id).then(function (q) {
+        return Q.request('client/portal/membership/plan-change?plan_id=' + p.id + (line ? '&line=mail' : '')).then(function (q) {
           var now = q.mode === 'immediate';
           Q.replace(box, [
             el('p', { text: !now ? 'El cambio se aplica en la próxima renovación.' : q.amount_cents > 0 ? 'Pagás hoy la diferencia: ' + price(q.amount_cents) + '.' : 'El cambio se aplica ahora, sin costo.' }),
             now && q.amount_cents > 0 && !q.can_pay_online ? muted('Pedilo en el coworking.') : action('acwc-button', now && q.amount_cents > 0 ? Q.cfg.pay : 'Confirmar el cambio', function () {
-              return pay('client/portal/membership/plan-change', { plan_id: p.id }, function (r) { return done(r.mode === 'next_renewal' ? 'Listo: el cambio se aplica en la próxima renovación.' : 'Listo: ya tenés el plan ' + p.name + '.'); });
+              return pay('client/portal/membership/plan-change', line ? { plan_id: p.id, line: line } : { plan_id: p.id }, function (r) { return done(r.mode === 'next_renewal' ? 'Listo: el cambio se aplica en la próxima renovación.' : 'Listo: ya tenés el plan ' + p.name + '.'); });
             }),
           ]);
         });

@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
  * "página pública", con su descripción, sus fotos (la primera como destacada) y su categoría como
  * término de "acw_space_category". Campos para el Dynamic Field de JetEngine (fuente "Meta Data"):
  *
- *   acw_space_id, acw_space_slug, acw_category, acw_capacity, acw_capacity_label, acw_location,
+ *   acw_space_id, acw_space_slug, acw_category, acw_capacity, acw_seats, acw_capacity_label, acw_location,
  *   acw_address, acw_price_label, acw_hourly_price, acw_monthly_rental, acw_rates_table,
  *   acw_amenities, acw_amenities_list, acw_gallery (ids de adjuntos), acw_book_url, acw_book_label,
  *   acw_booking_mode (online | inquiry: solo consultando), acw_portal_url, acw_inquiry_url
@@ -175,6 +175,10 @@ final class ACWC_Spaces
     private static function meta(array $space): array
     {
         $capacity = (int) ($space['capacity'] ?? 1);
+        // Sala compartida: se reserva por puesto.
+        $seats = (int) ($space['seats'] ?? 0);
+        // "+ IVA", "IVA incluido" o vacío.
+        $suffix = sanitize_text_field((string) ($space['price_suffix'] ?? ''));
         $hourly = $space['hourly_price_cents'] ?? null;
         $rates = array_values(array_filter((array) ($space['duration_rates'] ?? []), 'is_array'));
         $amenities = array_values(array_filter((array) ($space['amenities'] ?? []), 'is_string'));
@@ -185,13 +189,14 @@ final class ACWC_Spaces
             'acw_space_slug' => sanitize_title((string) $space['slug']),
             'acw_category' => sanitize_text_field((string) ($space['category']['name'] ?? '')),
             'acw_capacity' => $capacity,
-            'acw_capacity_label' => $capacity === 1 ? '1 persona' : $capacity.' personas',
+            'acw_seats' => $seats,
+            'acw_capacity_label' => $seats > 0 ? ($seats === 1 ? '1 puesto' : $seats.' puestos') : ($capacity === 1 ? '1 persona' : $capacity.' personas'),
             'acw_location' => sanitize_text_field((string) ($space['location_name'] ?? '')),
             'acw_address' => sanitize_text_field((string) ($space['location_address'] ?? '')),
             'acw_hourly_price' => $hourly === null ? '' : (int) $hourly,
             'acw_monthly_rental' => $monthly ? 1 : 0,
-            'acw_price_label' => self::price_label($monthly, $hourly === null ? null : (int) $hourly, $rates),
-            'acw_rates_table' => self::rates_table($hourly === null ? null : (int) $hourly, $rates),
+            'acw_price_label' => self::price_label($monthly, $hourly === null ? null : (int) $hourly, $rates, $suffix),
+            'acw_rates_table' => self::rates_table($hourly === null ? null : (int) $hourly, $rates, $suffix),
             'acw_amenities' => implode(', ', array_map('sanitize_text_field', $amenities)),
             'acw_amenities_list' => $amenities === [] ? '' : '<ul class="acwc-amenities">'.implode('', array_map(static fn (string $a): string => '<li>'.esc_html($a).'</li>', $amenities)).'</ul>',
             'acw_portal_url' => esc_url_raw((string) ($space['book_url'] ?? '')),
@@ -203,16 +208,16 @@ final class ACWC_Spaces
     /**
      * @param  list<array<string, mixed>>  $rates
      */
-    private static function price_label(bool $monthly, ?int $hourly, array $rates): string
+    private static function price_label(bool $monthly, ?int $hourly, array $rates, string $suffix): string
     {
         if ($monthly) {
             return 'Alquiler mensual';
         }
         if ($hourly !== null && $hourly > 0) {
-            return ACWC_Format::money($hourly).' por hora';
+            return ACWC_Format::price($hourly, $suffix).' por hora';
         }
         if ($rates !== []) {
-            return 'Desde '.ACWC_Format::money((int) $rates[0]['price_cents']);
+            return 'Desde '.ACWC_Format::price((int) $rates[0]['price_cents'], $suffix);
         }
 
         return '';
@@ -221,14 +226,14 @@ final class ACWC_Spaces
     /**
      * @param  list<array<string, mixed>>  $rates
      */
-    private static function rates_table(?int $hourly, array $rates): string
+    private static function rates_table(?int $hourly, array $rates, string $suffix): string
     {
         $rows = '';
         if ($hourly !== null && $hourly > 0) {
-            $rows .= '<tr><td>1 h</td><td>'.esc_html(ACWC_Format::money($hourly)).'</td></tr>';
+            $rows .= '<tr><td>1 h</td><td>'.esc_html(ACWC_Format::price($hourly, $suffix)).'</td></tr>';
         }
         foreach ($rates as $rate) {
-            $rows .= '<tr><td>'.esc_html(ACWC_Format::duration((int) $rate['minutes'])).'</td><td>'.esc_html(ACWC_Format::money((int) $rate['price_cents'])).'</td></tr>';
+            $rows .= '<tr><td>'.esc_html(ACWC_Format::duration((int) $rate['minutes'])).'</td><td>'.esc_html(ACWC_Format::price((int) $rate['price_cents'], $suffix)).'</td></tr>';
         }
 
         return $rows === '' ? '' : '<table class="acw-rates"><thead><tr><th>Duración</th><th>Precio</th></tr></thead><tbody>'.$rows.'</tbody></table>';

@@ -154,8 +154,13 @@ final class ACWC_Shortcodes
      */
     public static function plans($atts): string
     {
-        $atts = shortcode_atts(['packs' => 'no', 'columnas' => '3', 'contiene' => ''], is_array($atts) ? $atts : [], 'quorker_planes');
+        $atts = shortcode_atts(['packs' => 'no', 'columnas' => '3', 'contiene' => '', 'tipo' => ''], is_array($atts) ? $atts : [], 'quorker_planes');
         $catalog = ACWC_Plans::all();
+        // tipo="domicilio": los de correspondencia; tipo="horas": los demás.
+        $type = sanitize_title($atts['tipo']);
+        if ($type !== '') {
+            $catalog['plans'] = array_values(array_filter($catalog['plans'], static fn (array $p): bool => (($p['kind'] ?? '') === 'mail') === ($type === 'domicilio')));
+        }
         $filter = sanitize_title($atts['contiene']);
         if ($filter !== '') {
             $catalog['plans'] = array_values(array_filter($catalog['plans'], static fn (array $p): bool => str_contains(sanitize_title((string) $p['name']), $filter)));
@@ -168,7 +173,7 @@ final class ACWC_Shortcodes
         $cards = '';
         foreach ($catalog['plans'] as $plan) {
             $lines = [];
-            if (($plan['kind'] ?? '') === 'hours' && (int) ($plan['included_minutes'] ?? 0) > 0) {
+            if (($plan['kind'] ?? '') !== 'private_office' && (int) ($plan['included_minutes'] ?? 0) > 0) {
                 $lines[] = ACWC_Format::duration((int) $plan['included_minutes']).' para reservar';
             }
             foreach ((array) ($plan['inclusions'] ?? []) as $inclusion) {
@@ -181,7 +186,7 @@ final class ACWC_Shortcodes
             $cards .= sprintf(
                 '<article class="acwc-card acwc-plan"><div class="acwc-card__body"><h3 class="acwc-card__title">%s</h3><p class="acwc-plan__price"><strong>%s</strong> <span class="acwc-muted">%s</span></p>%s%s<div class="acwc-actions"><a class="acwc-button" href="%s"%s>%s</a></div></div></article>',
                 esc_html((string) $plan['name']),
-                esc_html(ACWC_Format::money((int) $plan['price_cents'])),
+                esc_html(ACWC_Format::price((int) $plan['price_cents'], (string) ($plan['price_suffix'] ?? ''))),
                 esc_html(ACWC_Format::interval((string) ($plan['interval_unit'] ?? 'month'), (int) ($plan['interval_count'] ?? 1))),
                 ! empty($plan['description']) ? '<p>'.esc_html((string) $plan['description']).'</p>' : '',
                 $lines === [] ? '' : '<ul class="acwc-plan__list">'.implode('', array_map(static fn (string $l): string => '<li>'.esc_html($l).'</li>', $lines)).'</ul>',
@@ -195,7 +200,7 @@ final class ACWC_Shortcodes
         if (in_array(strtolower($atts['packs']), ['si', 'sí', 'yes', '1'], true) && $catalog['packs'] !== []) {
             $rows = '';
             foreach ($catalog['packs'] as $pack) {
-                $rows .= '<tr><td>'.esc_html((string) $pack['name']).'</td><td>'.esc_html(ACWC_Format::duration((int) $pack['minutes'])).'</td><td>'.esc_html(ACWC_Format::money((int) $pack['price_cents'])).'</td></tr>';
+                $rows .= '<tr><td>'.esc_html((string) $pack['name']).'</td><td>'.esc_html(ACWC_Format::duration((int) $pack['minutes'])).'</td><td>'.esc_html(ACWC_Format::price((int) $pack['price_cents'], (string) ($pack['price_suffix'] ?? ''))).'</td></tr>';
             }
             $html .= '<h3>Packs de horas</h3><table class="acw-rates"><thead><tr><th>Pack</th><th>Horas</th><th>Precio</th></tr></thead><tbody>'.$rows.'</tbody></table>';
         }

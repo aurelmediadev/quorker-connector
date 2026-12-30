@@ -21,7 +21,7 @@ Plugin de WordPress que publica en el sitio de un coworking lo que carga en [Quo
 | `[quorker_espacios categoria="salas" cantidad="12" columnas="3"]` | Tarjetas de los espacios |
 | `[quorker_reserva]` | El calendario para reservar y pagar en el sitio, con o sin cuenta. Atributos: `espacio`, `categoria`, `selector="no"`, `pasos="1"` (solo el calendario; sigue en la página Reservar o, si no hay, en una ventana) y `pagina="/reservar/"` |
 | `[quorker_reservar espacio="sala-norte" texto="Reservar"]` | El botón de reservar: abre el calendario en una ventana, con ese espacio elegido (en la página del espacio no hace falta `espacio`) |
-| `[quorker_planes packs="si" columnas="3" contiene="alocasia"]` | Los planes (con `contiene`, los que tienen ese texto en el nombre) y los packs de horas. El botón abre la compra |
+| `[quorker_planes packs="si" columnas="3" contiene="alocasia" tipo="horas"]` | Los planes (con `contiene`, los que tienen ese texto en el nombre; con `tipo`, solo los de `horas` o los de `domicilio` de correspondencia) y los packs de horas. El botón abre la compra |
 | `[quorker_mi_cuenta]` | El ingreso o, si ya ingresó, su cuenta: reservas, membresía, entradas, pagos, crédito y datos |
 | `[quorker_crear_cuenta]` | El alta, con los campos que pide el coworking |
 | `[quorker_eventos cantidad="6"]` | Los próximos eventos |
@@ -45,7 +45,7 @@ Los shortcodes de la 0.2 (`[aurel_eventos]`, `[aurel_evento_inscripcion]`) sigue
 
 Cada página guarda sus datos en campos `acw_*` (fuente "Meta Data" del Dynamic Field de JetEngine). Para diseñarlas con plantillas de Elementor (individual y archivo), apagá "Contenido automático" en Ajustes → Quorker.
 
-- **Espacios:** `acw_category`, `acw_capacity_label`, `acw_location`, `acw_address`, `acw_price_label`, `acw_rates_table`, `acw_amenities`, `acw_amenities_list`, `acw_gallery` (ids de adjuntos), `acw_book_url` y `acw_book_label` (link y texto del botón), `acw_booking_mode` (`online` o `inquiry`).
+- **Espacios:** `acw_category`, `acw_capacity_label` (personas o puestos), `acw_seats`, `acw_location`, `acw_address`, `acw_price_label`, `acw_rates_table`, `acw_amenities`, `acw_amenities_list`, `acw_gallery` (ids de adjuntos), `acw_book_url` y `acw_book_label` (link y texto del botón), `acw_booking_mode` (`online` o `inquiry`).
 - **Eventos:** `acw_date_label`, `acw_time_label`, `acw_place`, `acw_address`, `acw_price_from_label`, `acw_seats_label`, `acw_tickets_table`, `acw_register_url`, entre otros.
 
 ## Instalar

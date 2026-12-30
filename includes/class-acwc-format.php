@@ -21,6 +21,12 @@ final class ACWC_Format
         return $symbol.' '.number_format($cents / 100, $cents % 100 === 0 ? 0 : 2, ',', '.');
     }
 
+    /** El precio con su aclaración de IVA: "$ 8.000 + IVA". */
+    public static function price(int $cents, string $suffix): string
+    {
+        return trim(self::money($cents).' '.$suffix);
+    }
+
     public static function duration(int $minutes): string
     {
         $hours = intdiv($minutes, 60);
